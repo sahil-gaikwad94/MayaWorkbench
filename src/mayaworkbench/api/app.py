@@ -106,8 +106,13 @@ def health_payload(services: Services) -> dict[str, Any]:
 
 
 def _temp_root() -> str | None:
-    candidate = Path("/tmp/opencode")
-    return str(candidate) if candidate.is_dir() else None
+    """A local work root for bundle downloads; never a hard-coded /tmp path."""
+    try:
+        from mayaworkbench.tmpdirs import local_temp_root
+
+        return str(local_temp_root())
+    except Exception:  # noqa: BLE001 - the endpoint reports the failure itself
+        return None
 
 
 class ControlPlane:

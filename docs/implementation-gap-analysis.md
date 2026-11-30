@@ -99,13 +99,22 @@ invariants, independent review, reports and bundles are implemented in Phases
    known helper vectors are disabled.
 7. **Single-user local state.** No authentication; anyone with filesystem access
    to `$MAYA_HOME` can read the index and QA history.
-8. **No automated evaluation harness yet.** `docs/evaluation-plan.md` defines
-   the metrics; the labelled corpora and CI scoring are not implemented. Per-run
-   evidence (checks, criteria, decisions, bundles) is now recorded, so a corpus
-   can be scored without adding new product surface.
+8. **Evaluation is measured, but with supplied labels.** The harness now covers
+   an internal task corpus (`maya eval run|tasks|safety|compare`) and offline R2I
+   scoring (`maya eval r2i`), and a frozen run-evidence corpus
+   (`maya eval corpus build|validate`, `maya eval score --corpus`) reports
+   verified completion with intervals, per-family splits, supervision and cost
+   per verified task. What is still absent is an externally labelled held-out
+   corpus, CI wiring of a scoring job, and any automatic measurement of
+   supervision time — those labels are recorded from a judgements file, not
+   sensed.
 9. **English-centric tokenisation.** Identifier splitting is ASCII-oriented;
    natural-language tokenisation is `unicode61` but stopwords and compound
    generation are English.
+10. **Neural retrieval is provider plumbing, not a local model.** Embeddings are
+    cached by content and provider signature, but the default model is lexical
+    hashing; memory salience weights are declared constants, not learned from
+    outcomes. Both are documented as such in `docs/phase-8-report.md`.
 10. **No answer streaming or cancellation.** Model calls complete or time out;
     there is no partial-answer protocol.
 11. **Experiments are single-host and wall-clock based.** Concurrency on the
@@ -162,6 +171,7 @@ engineering prerequisites for a public alpha are implemented:
 | Path hardening | Implemented | control characters, bidi overrides, 255-byte components |
 | CLI robustness | Implemented | broken pipe is success; non-encodable output replaced |
 | Real-repository validation | Done | [phase-6-report](phase-6-report.md) §5.2 |
+| Measured value from real supervised runs | Implemented | [phase-7-report](phase-7-report.md): frozen corpus, drift refusal, interval-carrying scorecard |
 
 Deliberately still absent after Phase 6: language coverage beyond Python
 (beyond the Tree-sitter adapters already shipped),

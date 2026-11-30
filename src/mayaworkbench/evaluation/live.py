@@ -604,11 +604,17 @@ def _run_one(
     control_mode: bool = False,
     profile_id: str | None = None,
     trace: bool = False,
+    work_root: Path | None = None,
 ) -> TaskResult:
     import time
 
     started_clock = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="maya-eval-") as tmp:
+    # The throwaway home contains a SQLite database, so it must live on a local
+    # filesystem. `tempfile.gettempdir()` may be NFS/9p (and the database guard
+    # would refuse it), so the caller resolves a safe root explicitly.
+    with tempfile.TemporaryDirectory(
+        prefix="maya-eval-", dir=str(work_root) if work_root is not None else None
+    ) as tmp:
         root = Path(tmp)
         home = root / "home"
         repo = _create_fixture_repo(root / "repo")
@@ -882,8 +888,12 @@ def run_eval(
     control_mode: bool = False,
     profile: Any = None,
     trace: bool = False,
+    work_root: str | Path | None = None,
 ) -> EvalScorecard:
     """Run a labelled corpus through the real pipeline and score its evidence."""
+    from mayaworkbench.tmpdirs import local_temp_root
+
+    resolved_work_root = local_temp_root(work_root)
     tasks = list(corpus)
     if not tasks:
         raise ValueError("cannot run an empty evaluation corpus")
@@ -947,6 +957,7 @@ def run_eval(
                     control_mode=control_mode,
                     profile_id=profile.id if profile is not None else None,
                     trace=trace,
+                    work_root=resolved_work_root,
                 )
             )
         except _BudgetExceeded as exc:
@@ -981,6 +992,7 @@ def run_comparison(
     task_limit: int | None = None,
     provider: Any = None,
     trace: bool = False,
+    work_root: str | Path | None = None,
 ) -> ComparisonReport:
     """Run the same corpus with Maya and with its context disabled.
 
@@ -1005,7 +1017,7 @@ def run_comparison(
         arms[name] = run_eval(
             corpus, live=False, provider=provider, max_spend_usd=max_spend_usd,
             task_limit=task_limit, control_mode=is_control, profile=profile,
-            trace=trace,
+            trace=trace, work_root=work_root,
         )
     first = next(iter(arms.values()))
     deltas: dict[str, dict[str, float]] = {}

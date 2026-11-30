@@ -301,3 +301,75 @@ X-ray/DAG/trace/report workbench surfaces.
 
 Live OCI containment, real-provider task quality, expert-labelled held-out R2I
 and hosted tenancy remain gated in `docs/release-gates.md`.
+
+## 2026-11-30 — Phase 7 measured-alpha package (run-evidence corpus)
+
+Phase 6's exit criterion requires measured value from real supervised runs. The
+benchmark harness already scored an internal corpus; this package makes the
+north-star metric computable from the evidence a user actually produced.
+Report: [docs/phase-7-report.md](docs/phase-7-report.md).
+
+| Claim | Actual implementation | Test | Status |
+|---|---|---|---|
+| Frozen, hash-pinned corpus of real run evidence | `evaluation/corpus.py`: `RunCorpus`/`CorpusEntry` with `evidence_sha256` (canonical `report.json` hash), `corpus_hash` over labels + evidence, relative bundle paths, duplicate-id refusal | `tests/test_eval_corpus.py` | `SHIPPED` |
+| Drift is an error, not a newer result | `validate_corpus` compares every bundle to its frozen hash and to its bundle manifest; `load_corpus` refuses an edited labels/hash file; `eval score --corpus` exits non-zero instead of scoring moved evidence | `tests/test_eval_corpus.py` | `SHIPPED` |
+| Explicit human labels, never inferred | judgements file supplies `human_decision`, `human_minutes`, `family`, `repo`; unreviewed is `NOT_REVIEWED` and produces a warning | `tests/test_eval_corpus.py` | `SHIPPED` |
+| Honest scorecard | `evaluation/metrics.py`: Wilson 95% CI on every rate, per-family/per-repo/per-decision breakdowns, median + p90 distributions, verified-per-human-hour over *all* supervision, cost per verified task, explicit `insufficient_data`, every non-verified run listed with its reason | `tests/test_eval_corpus.py`, `tests/test_evaluation.py` | `SHIPPED` |
+| Human judgement separated from self-report | `human_agreement_rate`/`human_disagreement_rate` over reviewed runs only, with its own interval; a bundle whose own evidence verifies but a human rejected stays visible as a disagreement rather than being re-labelled | `tests/test_eval_corpus.py` | `SHIPPED` |
+| CLI | `maya eval corpus build\|validate\|show`, `maya eval score --corpus … --out …` (Markdown + JSON scorecard) | `tests/test_eval_corpus.py` | `SHIPPED` |
+| Automatic supervision measurement / cross-user corpus registry | not attempted; time and judgements are recorded, and a hosted corpus registry is Phase 7 hosted work | — | `NOT_STARTED` |
+
+## 2026-11-30 — Phase 8 associative recall package
+
+Report: [docs/phase-8-report.md](docs/phase-8-report.md). Four areas: neural
+retrieval, memory recall, agentic environment awareness and read-only history
+access.
+
+| Claim | Actual implementation | Test | Status |
+|---|---|---|---|
+| Cached neural embeddings that never reuse another model's vectors | `retrieval/neural.py`: `EmbeddingCache` (content-addressed, provider-scoped, atomic, dimension-checked, bounded pruning), `provider_signature`, `NeuralRanker` with batched cache-aware embedding and typed `NeuralUnavailable` | `tests/test_neural_memory.py` | `SHIPPED` (requires a configured provider; no local trained model) |
+| Neural ranking is reachable and inspectable | `maya semantic rank` (JSON docs → cosine scores with provider/cache metadata), `maya semantic cache status\|clear --yes` | `tests/test_neural_memory.py` | `SHIPPED` (provider key from the environment; no live call here) |
+| Budgeted, gated memory recall with explicit exclusions | `memory/recall.py`: `build_recall_pack` with retracted/stale/unconfirmed/expired gates, salience (confirmation, recency, provenance, reuse), lexical + optional neural relevance, redundancy handling, token budget and `pack_sha256` | `tests/test_neural_memory.py` | `SHIPPED` (salience weights are declared constants, not learned) |
+| Recall CLI | `maya memory context --goal … --budget-tokens … [--include-unconfirmed] [--neural-endpoint …]` | `tests/test_neural_memory.py` | `SHIPPED` |
+| Agent is briefed on the real environment before acting | `tasks/environment_context.py`: bounded brief from the immutable environment spec (ecosystems, managers, argv steps, lockfile absence, network-gated installs, declared services), injected into orientation by the worker; `maya env brief` | `tests/test_environment_brief.py` | `SHIPPED` (detection only; computed once at orientation) |
+| Read-only project-history access for the agent | `git_history` ToolGateway tool: bounded `git log` with message search/path filter, capability `file.read`, part of `READ_ONLY_TOOLS` and the `READ_ONLY_ANALYSIS` mask, audited/redacted like other tools | `tests/test_environment_brief.py` | `SHIPPED` (subjects only; no remote history) |
+| Learned local embedding/reranker model, learned salience weights | not attempted; the hashing model stays lexical and neural scores require a provider | — | `NOT_STARTED` |
+
+## 2026-11-30 — end-to-end QA pass (product use, not new tests)
+
+The product was driven through the real CLI with an isolated `MAYA_HOME` on a
+local filesystem (`/dev/shm`), a fixture Git repository and the offline
+scripted evaluation harness. External services (live model providers, OCI,
+hosted control plane, connectors with tokens) were out of scope. Each defect
+below was reproduced from the CLI, fixed, and re-checked with the same command.
+
+| Defect found by using the product | Cause | Fix | Re-check |
+|---|---|---|---|
+| `maya eval run` and `eval safety` skipped every task with a shared-filesystem `DatabaseError` | `evaluation/live.py` created its work directory under the system temp dir, which the product's own SQLite guard rejects on 9p/overlay hosts | new `tmpdirs.py::local_temp_root` (preferred → `MAYA_TMPDIR` → `$MAYA_HOME/tmp` → system tmp, rejecting shared filesystems); work root threaded through `run_eval`, `run_comparison` and the API temp root | `eval run --task-limit 2` executes 2, skips 0, reports a Wilson interval and `$0.04` median |
+| `maya experiment approve` printed success then crashed with `AttributeError`; `experiment revoke` read a non-existent attribute | CLI read fields (`approval_reason`, `revocation_reason`) that the definition model does not carry | read the approval reason from the append-only `EXPERIMENT_APPROVED` event; revoke uses `revoked_reason` | approve/revoke/show round-trip exits 0 and the reason is displayed |
+| `maya task approvals <task_id>` returned `{"approvals": []}` while `task status` showed two pending approvals | command accepted only a run id and returned an empty list for an unknown id | resolve a run id **or** a task id (the same resolver as `status`/`run`), and return the resolved `run_id` | both pending approvals listed and approved; `task run` then refused correctly before approval and blocked honestly afterwards |
+| A blocked run exited `0` and printed only `model_budget`, hiding the reason | `task run` ignored the terminal state and did not print `finish_summary`/limitations | exit non-zero for `BLOCKED`/`FAILED`/`CANCELLED`; `task run`/`task status` print the summary and limitations | blocked run exits 1 and prints "The model's price is not configured … refusing a paid call with an unknown cost" |
+| `maya verify check-attestation` reported `verified=False` immediately after `verify attest` with `MAYA_SIGNING_KEY` set | signing used the environment key, verification ignored it unless a key argument was passed | verification uses the explicit key, else `MAYA_SIGNING_KEY`, else the existing "no key" note | same key → `verified=True`; wrong key → exit 1; no key → exit 1 with the note |
+| `maya verify check-bundle` failed after `verify attest`/`verify proof` with "file is present but not listed in the manifest" | bundle integrity ignored `attestation.json` but not the documented `.maya-proof.json` sidecar | both signing sidecars are excluded from the unlisted-file check (they sign the manifest root) | `check-bundle` passes before and after signing/proof |
+| `verify check-proof` / `check-attestation` returned `ok` for a directory that does not exist | missing path was treated like "unsigned bundle" | missing bundle directory is an error (exit 1); a real unsigned bundle stays `UNATTESTED` and exits 0 | missing path → exit 1 with "bundle directory not found" |
+| `maya task review` crashed with `AttributeError: 'TaskReview' object has no attribute 'dependencies_changed'` | CLI read a field name the model does not have (`dependency_changes` is the stored list) | read `review.dependency_changes` | review on the blocked run prints scope/secrets/tests/dependencies and two findings, exit 0 |
+| A rejected API POST could desync a keep-alive connection (`Bad request syntax`) | the request body was never read when the local-request guard rejected the request | close the connection on every error response so unread bytes cannot be parsed as the next request | 403 responses no longer log a parse error; subsequent requests succeed |
+
+Also exercised end to end, with honest output: repository init/snapshot/index/
+search/ask, research add/extract/claims, map run/matrix, impact analysis,
+workspace + memory + skills, API boundary checks, task start/approvals/status/
+run, `verify run` (13 checks; empty patch → `diff.integrity` FAILED and a
+`BLOCKED` decision), evidence bundle export/check, attestation/proof, run
+scorecard, frozen run corpus build/validate/show, R2I evaluation with real
+claims and matrix artifacts, schema export, `doctor`, and connector refusal
+without a token.
+
+Focused regression run after the fixes (this VM, `TMPDIR=/dev/shm`): 160 tests
+passed across `test_attestation`, `test_verification`,
+`test_verification_evidence`, `test_eval_live`, `test_eval_corpus`,
+`test_experiments`, `test_experiment_comparison`, `test_experiment_stats`,
+`test_task_cli`, `test_task_workflow`, `test_task_budget`, `test_cli`,
+`test_runner_bundles`, `test_evaluation_r2i` and `test_research_cli`;
+`python -m compileall -q src` passes. The full suite cannot run on this VM's 9p
+workspace (SQLite guard) with only a `noexec` tmpfs as an alternative, so no
+full-suite result is claimed here.

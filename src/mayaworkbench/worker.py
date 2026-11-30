@@ -299,6 +299,12 @@ class Worker:
             runtime=task_runtime,
         )
         try:
+            from mayaworkbench.tasks.environment_context import build_environment_brief
+
+            environment_brief = build_environment_brief(active_path)
+        except Exception:  # noqa: BLE001 - detection is an aid, never a gate
+            environment_brief = None
+        try:
             orientation = build_orientation(
                 retrieval=self.services.retrieval,
                 files=self.services.files,
@@ -308,6 +314,7 @@ class Worker:
                 goal=task.goal,
                 allowed_paths=contract.scope.allowed_paths,
                 excluded_paths=contract.scope.excluded_paths,
+                environment=environment_brief,
             )
         except Exception as exc:  # noqa: BLE001 - orientation is an aid, never a gate
             log.warning("orientation unavailable", extra={"run_id": run.id, "error": str(exc)})

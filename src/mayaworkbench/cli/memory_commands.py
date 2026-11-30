@@ -130,6 +130,70 @@ def register_memory_commands(sub: argparse._SubParsersAction) -> None:  # type: 
     bundle_import.add_argument("--allow-conflicts", action="store_true")
     bundle_import.set_defaults(func=cmd_memory_import_bundle)
 
+    context = memory_sub.add_parser(
+        "context",
+        help="Assemble a budgeted, ranked recall pack for a goal (working memory)",
+    )
+    context.add_argument("--project")
+    context.add_argument("--goal", required=True, help="What the run is trying to do")
+    context.add_argument("--budget-tokens", type=int, default=1200)
+    context.add_argument("--limit", type=int, default=500)
+    context.add_argument(
+        "--include-unconfirmed",
+        action="store_true",
+        help="Include UNCONFIRMED items (default: confirmed knowledge only)",
+    )
+    context.add_argument("--half-life-days", type=float, default=90.0)
+    context.add_argument(
+        "--neural-endpoint",
+        default=None,
+        help="Optional OpenAI-compatible /embeddings URL for neural relevance",
+    )
+    context.add_argument("--neural-model", default="text-embedding-3-small")
+    context.add_argument("--neural-timeout", type=float, default=10.0)
+    context.set_defaults(func=cmd_memory_context)
+
+
+def cmd_memory_context(args: argparse.Namespace) -> int:
+    from mayaworkbench.memory.recall import build_recall_pack
+
+    console = args.console
+    service = _services(args)
+    project = service.resolve_project(args.project)
+    neural = None
+    if args.neural_endpoint:
+        from mayaworkbench.retrieval.neural import build_ranker
+        from mayaworkbench.retrieval.semantic import ApiEmbeddingProvider
+
+        home = getattr(args, "home", None) or str(Path.home() / ".mayaworkbench")
+        provider = ApiEmbeddingProvider(
+            endpoint=args.neural_endpoint,
+            model=args.neural_model,
+            timeout=args.neural_timeout,
+        )
+        neural = build_ranker(provider, home=home)
+    pack = build_recall_pack(
+        service.memory_service,
+        project.id,
+        args.goal,
+        budget_tokens=args.budget_tokens,
+        limit=args.limit,
+        include_unconfirmed=args.include_unconfirmed,
+        half_life_days=args.half_life_days,
+        neural=neural,
+    )
+    if console.json_mode:
+        console.json(pack.as_dict())
+        return 0
+    console.print(pack.render())
+    console.print(
+        f"\n{len(pack.items)} item(s), {pack.used_tokens}/{pack.budget_tokens} estimated tokens, "
+        f"{len(pack.excluded)} excluded."
+    )
+    for note in pack.notes:
+        console.print(f"- note: {note}")
+    return 0
+
 
 def cmd_memory_audit(args: argparse.Namespace) -> int:
     from mayaworkbench.memory.advanced import find_conflicts

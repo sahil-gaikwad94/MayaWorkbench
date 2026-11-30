@@ -40,6 +40,12 @@ def register_environment_commands(sub: argparse._SubParsersAction) -> None:  # t
     _add_path_arguments(doctor)
     doctor.set_defaults(func=cmd_env_doctor)
 
+    brief = subcommands.add_parser(
+        "brief", help="Render the bounded environment briefing the agent receives"
+    )
+    _add_path_arguments(brief)
+    brief.set_defaults(func=cmd_env_brief)
+
     spec = subcommands.add_parser(
         "spec", help="Resolve an immutable environment spec (no execution)"
     )
@@ -100,6 +106,22 @@ def cmd_env_plan(args: argparse.Namespace) -> int:
     plan = build_plan(Path(_resolve_path(args)), runtime=args.runtime).as_dict()
     console.json(plan) if console.json_mode else console.print(json.dumps(plan, indent=2))
     return 0
+
+
+def cmd_env_brief(args: argparse.Namespace) -> int:
+    from mayaworkbench.tasks.environment_context import (
+        build_environment_brief,
+        render_environment_brief,
+    )
+
+    console = args.console
+    brief = build_environment_brief(Path(_resolve_path(args)))
+    if console.json_mode:
+        console.json(brief)
+        return 0 if brief.get("available") else 1
+    rendered = render_environment_brief(brief)
+    console.print(rendered or "Environment detection unavailable.")
+    return 0 if brief.get("available") else 1
 
 
 def cmd_env_doctor(args: argparse.Namespace) -> int:

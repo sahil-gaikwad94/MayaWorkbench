@@ -133,7 +133,11 @@ def verify_bundle(directory: str | Path) -> BundleVerification:
         for path in target.rglob("*")
         if path.is_file() and path.name not in {
             MANIFEST_NAME,
+            # Sidecars produced by `verify attest` / `verify proof`. They sign
+            # the manifest root, so they are intentionally outside the listed
+            # file set and must not make the bundle look tampered with.
             "attestation.json",
+            ".maya-proof.json",
         }
     }
     for name in sorted(on_disk - set(listed)):

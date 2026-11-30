@@ -82,6 +82,7 @@ def build_orientation(
     allowed_paths: list[str],
     excluded_paths: list[str] | None = None,
     token_budget: int = 1100,
+    environment: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a bounded, inspectable orientation payload.
 
@@ -102,6 +103,10 @@ def build_orientation(
         "index_issues": [],
         "retrieval_notes": [],
     }
+    if environment is not None:
+        from mayaworkbench.tasks.environment_context import render_environment_brief
+
+        payload["environment_text"] = render_environment_brief(environment)
     if retrieval is not None:
         try:
             bundle = retrieval.retrieve(snapshot_id, goal, budget=token_budget, mode="auto")

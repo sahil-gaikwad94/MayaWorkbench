@@ -38,12 +38,20 @@ def test_score_counts_only_verified_tasks(tmp_path):
     result = score([accepted, rejected, missing_evidence])
     assert result["tasks"] == 3 and result["verified"] == 1
     assert result["rate"] == 0.333
-    assert result["verified_per_human_hour"] == 2.0
+    lo, hi = result["rate_ci"]
+    assert lo < result["rate"] < hi
+    # Supervision spent on failed work counts too: 1 verified task over the
+    # 45 minutes actually reviewed, not only the accepted task's 30 minutes.
+    assert result["verified_per_human_hour"] == 1.333
+    assert result["supervision_minutes_total"] == 45.0
     assert result["median_cost_usd"] == 0.25
 
 
 def test_empty_corpus_is_honest():
-    assert score([]) == {"tasks": 0, "verified": 0, "rate": 0.0}
+    result = score([])
+    assert result["tasks"] == 0 and result["verified"] == 0
+    assert result["rate"] is None  # nothing measured, so no fabricated 0.0
+    assert result["insufficient_data"] == ["no tasks in the corpus"]
 
 
 def test_eval_cli_uses_real_bundles(tmp_path, capsys):

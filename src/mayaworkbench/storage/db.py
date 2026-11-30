@@ -354,7 +354,8 @@ def _mount_entries() -> list[tuple[str, str]]:
     return entries
 
 
-def _filesystem_type(path: Path) -> str | None:
+def filesystem_type(path: Path) -> str | None:
+    """Public name for the mount-type lookup used by temp/work-root policy."""
     resolved = os.path.realpath(str(path))
     best: tuple[int, str] | None = None
     for mount_point, fs_type in _mount_entries():
@@ -366,8 +367,15 @@ def _filesystem_type(path: Path) -> str | None:
     return best[1] if best else None
 
 
+SHARED_FILESYSTEMS = frozenset(_SHARED_FILESYSTEMS)
+
+
+def _filesystem_type(path: Path) -> str | None:
+    return filesystem_type(path)
+
+
 def _assert_local_filesystem(path: Path) -> None:
-    fs_type = _filesystem_type(path)
+    fs_type = filesystem_type(path)
     if fs_type is None:
         return
     if fs_type in _SHARED_FILESYSTEMS:

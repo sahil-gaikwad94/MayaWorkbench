@@ -46,6 +46,19 @@ def _root_hash(entries: list[dict[str, Any]]) -> str:
     return hashlib.sha256(lines.encode("utf-8")).hexdigest()
 
 
+def _optional_key(key: bytes | str | None) -> bytes | None:
+    """Explicit key, else MAYA_SIGNING_KEY, else None (unverified, not an error).
+
+    Signing already falls back to the environment; verification must use the
+    same key source, otherwise `verify check-attestation` reports "no key"
+    immediately after `verify attest` signed with that environment key.
+    """
+    if key is not None:
+        return key.encode("utf-8") if isinstance(key, str) else key
+    raw = os.environ.get("MAYA_SIGNING_KEY", "").strip()
+    return raw.encode("utf-8") if raw else None
+
+
 def sign_bundle(directory: str | Path, *, key: bytes | str | None = None) -> dict[str, Any]:
     target = Path(directory).expanduser().resolve()
     manifest_path = target / "manifest.json"
@@ -78,6 +91,13 @@ def verify_attestation(
     directory: str | Path, *, key: bytes | str | None = None
 ) -> dict[str, Any]:
     target = Path(directory).expanduser().resolve()
+    if not target.is_dir():
+        return {
+            "level": "UNATTESTED",
+            "ok": False,
+            "verified": False,
+            "error": "bundle directory not found",
+        }
     path = target / ATTESTATION_NAME
     if not path.is_file():
         return {"level": "UNATTESTED", "ok": True, "verified": False}
@@ -97,7 +117,8 @@ def verify_attestation(
             "verified": False,
             "error": "attestation refers to a different manifest root",
         }
-    if key is None:
+    secret = _optional_key(key)
+    if secret is None:
         return {
             "level": payload.get("level", "SIGNED_BY_USER"),
             "ok": True,
@@ -105,7 +126,6 @@ def verify_attestation(
             "key_id": payload.get("key_id"),
             "note": "signature present but no key supplied for verification",
         }
-    secret = _load_key(key)
     expected = hmac.new(secret, current_root.encode("ascii"), hashlib.sha256).hexdigest()
     matches = hmac.compare_digest(expected, str(payload.get("signature", "")))
     return {
@@ -169,6 +189,13 @@ def write_proof(
 def verify_proof(directory: str | Path, *, key: bytes | str | None = None) -> dict[str, Any]:
     """Verify a proof envelope against the current manifest root and held key."""
     target = Path(directory).expanduser().resolve()
+    if not target.is_dir():
+        return {
+            "ok": False,
+            "level": "UNATTESTED",
+            "verified": False,
+            "error": "bundle directory not found",
+        }
     path = target / PROOF_NAME
     if not path.is_file():
         return {"ok": True, "level": "UNATTESTED", "verified": False}
@@ -190,7 +217,8 @@ def verify_proof(directory: str | Path, *, key: bytes | str | None = None) -> di
             "verified": False,
             "error": "proof refers to a different manifest root",
         }
-    if key is None:
+    secret = _optional_key(key)
+    if secret is None:
         return {
             "ok": True,
             "level": payload.get("level", "UNATTESTED"),
@@ -198,7 +226,6 @@ def verify_proof(directory: str | Path, *, key: bytes | str | None = None) -> di
             "identity": payload.get("identity"),
             "note": "no key supplied; signature was not verified",
         }
-    secret = _load_key(key)
     expected = hmac.new(secret, root.encode("ascii"), hashlib.sha256).hexdigest()
     matches = hmac.compare_digest(expected, str(payload.get("signature", "")))
     return {

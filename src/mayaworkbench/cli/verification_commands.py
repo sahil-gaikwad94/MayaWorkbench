@@ -248,7 +248,11 @@ def cmd_verify_check_proof(args: argparse.Namespace) -> int:
     console = args.console
     payload = verify_proof(args.directory)
     console.json(payload) if console.json_mode else console.print(json.dumps(payload, indent=2))
-    return 0 if payload.get("ok", False) else 1
+    # An unsigned bundle is legitimately UNATTESTED; a signature that could not
+    # be checked (no key, wrong key, different root) is not a pass.
+    if payload.get("verified") or payload.get("level") == "UNATTESTED" and payload.get("ok"):
+        return 0
+    return 1
 
 
 # ----------------------------------------------------------------- handlers
@@ -565,7 +569,9 @@ def cmd_verify_check_attestation(args: argparse.Namespace) -> int:
         console.print(f"Attestation: {payload['level']} verified={payload['verified']}")
         if payload.get("error"):
             console.error(payload["error"])
-    return 0 if payload.get("ok", False) else 1
+    if payload.get("verified") or payload.get("level") == "UNATTESTED" and payload.get("ok"):
+        return 0
+    return 1
 
 
 def _evidence_artifact(svc, report, key: str):  # type: ignore[no-untyped-def]

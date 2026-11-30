@@ -116,8 +116,13 @@ class ControlPlaneHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json(200, result)
         except ApiError as exc:
+            # A rejected POST body may not have been read. Closing the
+            # connection prevents the unread bytes from being parsed as the
+            # next request on a keep-alive socket (a body desync).
+            self.close_connection = True
             self._send_json(exc.status, exc.to_payload())
         except MayaError as exc:
+            self.close_connection = True
             mapped = map_maya_error(exc)
             self._send_mapped(mapped)
         except (BrokenPipeError, ConnectionResetError):
@@ -125,6 +130,7 @@ class ControlPlaneHandler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001 - top-level HTTP boundary
             # Keep details in the local server log only; never in the response.
             self.log_error("Unhandled control-plane error:\n%s", traceback.format_exc())
+            self.close_connection = True
             self._send_json(500, internal_error())
 
     def _check_boundary(self, method: str) -> None:

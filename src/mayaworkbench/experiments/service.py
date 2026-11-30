@@ -469,8 +469,20 @@ class ExperimentService:
         definition = self.store.get_definition(experiment_id)
         runs = self.store.list_runs(experiment_id)
         comparisons = self.store.list_comparisons(candidate_experiment_id=experiment_id)
+        # The approval decision itself is an append-only event; the definition
+        # is immutable and has no approval-reason field, so read the reason from
+        # the event log instead of inventing one.
+        approval_events = self.events.list(
+            entity_id=definition.id,
+            event_type=EventType.EXPERIMENT_APPROVED.value,
+            limit=1000,
+        )
+        approval_reason = (
+            (approval_events[-1].payload or {}).get("reason") if approval_events else None
+        )
         return {
             "definition": definition.model_dump(mode="json"),
+            "approval_reason": approval_reason or None,
             "runs": [run.model_dump(mode="json") for run in runs],
             "comparisons": [item.model_dump(mode="json") for item in comparisons],
             "usable_seeds": sorted({run.seed for run in runs if run.usable}),

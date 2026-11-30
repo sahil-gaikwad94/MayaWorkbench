@@ -51,6 +51,14 @@ The slowest tests in this run were
 `test_child_environment_is_sanitized` (2.02 s); the full suite is well inside a
 ten-minute CI budget.
 
+The 2026-11-30 measured-alpha package added `tests/test_eval_corpus.py` (12
+tests: corpus hash stability across locations, evidence drift and bundle-manifest
+tamper refusal, edited-label refusal, duplicate task ids, interval and
+group breakdown, human-vs-self-report separation, no fabricated zeroes, and the
+CLI build → validate → score flow) and updated `tests/test_evaluation.py` for the
+richer scorecard contract (supervision now counts failed work, and an empty
+corpus reports `rate: null` rather than `0.0`).
+
 The checker-registry and failure-localisation packages added `tests/test_checkers.py`
 and `tests/test_failure_localization.py` (per-family exit-code semantics for
 non-pytest checkers and conservative file:line localisation); cross-run
@@ -112,6 +120,9 @@ and no child outlives the command. A test that merely asserted a claimed
 | R2I evidence | `pytest -q tests/test_reproduction.py tests/test_reproduction_integration.py tests/test_evaluation_r2i.py` | four-tier report (adversarially reviewed over three cycles), offline gold-corpus evaluator | `unit` + `integration` |
 | Release evidence | `maya release evidence --pytest-report … --adversarial-dir … --out …` | machine-readable record from real inputs; no guessed counts; redaction guard | `release` |
 | Workbench UI | `pytest -q tests/test_workbench_ui.py` | four read-only run endpoints plus structured browser panels; DOM-free assertions and a Playwright-gated smoke test | `unit` + `ui` |
+| Run-evidence corpus | `pytest -q tests/test_eval_corpus.py tests/test_evaluation.py` | frozen corpus hash and drift refusal, explicit human labels, Wilson intervals on every rate, per-family/per-repo splits, human judgement separated from self-report, CLI build/validate/score | `unit` |
+| Neural + memory recall | `pytest -q tests/test_neural_memory.py` | content-addressed provider-scoped embedding cache (tamper/dimension/bound checks), typed provider failure, recall gates (stale/retracted/unconfirmed/expired), budget, redundancy, salience ordering, neural degradation, CLI pack | `unit` |
+| Agentic environment + history | `pytest -q tests/test_environment_brief.py` | bounded brief from the environment spec, orientation injection, CLI surface, read-only `git_history` through the gateway (search, path filter, invalid limit) | `unit` |
 | Research evidence quality | `pytest -q tests/test_research_evidence_quality.py` | version-bound citations, typed disagreements, paper status alerts, migration 0011 | `integration` |
 | Signed run bundles | `pytest -q tests/test_runner_bundles.py tests/test_attestation.py` | sign/verify/import with named key, verify-time HMAC, swapped-envelope rejection | `unit` |
 | Live-model benchmark | `pytest -q tests/test_eval_live.py` | 25-task internal seed corpus, offline dry-run, hard spend cap, evidence-based rates | `unit` |
@@ -143,8 +154,40 @@ penetration test.
 - Real host-canary/secret isolation and limit read-back inside an actual rootless
   container. A bounded `MAYA_OCI_SMOKE=1` probe exists and the profile stays unavailable
   until it passes; it has not been run here.
+- Neural embeddings were exercised only with a deterministic provider double, not a
+  live embedding endpoint; the cache is content-addressed by text, so a provider
+  that changes weights under the same model name keeps serving old vectors.
 - Native provider adapters (OpenAI strict schema + SSE + tool calls, Anthropic
   `output_config` + cache breakpoints + SSE, Gemini `responseSchema` + function
   responses + SSE), pluggable embeddings/RRF, optional Tree-sitter parsing and MCP stdio
   transport are implemented and covered with fake transports; no live provider, OCI runtime or
   third-party MCP server was exercised. See `IMPLEMENTATION_STATUS.md`.
+
+## 2026-11-30 end-to-end QA pass (partial, this VM)
+
+The product was exercised through the CLI on an isolated local-filesystem home
+with a fixture repository and the offline evaluation harness; live providers,
+OCI and hosted paths were excluded. Defects fixed in that pass: evaluation temp
+roots on shared filesystems, experiment approve/revoke attribute errors, task
+approvals accepting only run ids, blocked runs exiting 0 without a summary,
+attestation verification ignoring `MAYA_SIGNING_KEY`, signed-bundle sidecars
+failing `check-bundle`, missing-path attestation/proof checks returning `ok`,
+and unread POST bodies desyncing keep-alive error responses.
+
+Focused regression command after the fixes:
+
+```
+TMPDIR=/dev/shm/maya-tmp python -m pytest -q \
+  tests/test_attestation.py tests/test_verification.py \
+  tests/test_verification_evidence.py tests/test_eval_live.py \
+  tests/test_eval_corpus.py tests/test_experiments.py \
+  tests/test_experiment_comparison.py tests/test_experiment_stats.py \
+  tests/test_task_cli.py tests/test_task_workflow.py tests/test_task_budget.py \
+  tests/test_cli.py tests/test_runner_bundles.py tests/test_evaluation_r2i.py \
+  tests/test_research_cli.py
+```
+
+Result: 160 passed, 0 failed; `python -m compileall -q src` exit 0. This is a
+partial run. The full suite cannot run in this VM because the workspace is a 9p
+mount refused by the SQLite guard and the only writable tmpfs is `noexec`; the
+last full-suite result above (2026-11-23) remains the canonical one.

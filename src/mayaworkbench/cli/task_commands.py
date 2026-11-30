@@ -163,8 +163,10 @@ def register_task_commands(sub: argparse._SubParsersAction) -> None:  # type: ig
     deny.add_argument("--reason", required=True)
     deny.set_defaults(func=cmd_task_deny)
 
-    approvals = task_sub.add_parser("approvals", help="List approvals for a run")
-    approvals.add_argument("run_id")
+    approvals = task_sub.add_parser(
+        "approvals", help="List approvals for a run or a task's latest run"
+    )
+    approvals.add_argument("run_id", help="Run id (run_…) or task id")
     approvals.set_defaults(func=cmd_task_approvals)
 
     run = task_sub.add_parser("run", help="Execute an approved task in the worker process")
@@ -601,8 +603,12 @@ def cmd_task_deny(args: argparse.Namespace) -> int:
 def cmd_task_approvals(args: argparse.Namespace) -> int:
     console = args.console
     svc = _services(args)
-    items = svc.task_service.approvals_for_run(args.run_id)
-    payload = {"approvals": [item.model_dump(mode="json") for item in items]}
+    # Accept a task id as well as a run id: `task status` already resolves the
+    # latest run, and returning an empty list for a task id looked like "no
+    # approvals" while two approvals were pending.
+    run = _resolve_run(svc, args.run_id)
+    items = svc.task_service.approvals_for_run(run.id)
+    payload = {"run_id": run.id, "approvals": [item.model_dump(mode="json") for item in items]}
     if console.json_mode:
         console.json(payload)
         return 0
@@ -645,12 +651,22 @@ def cmd_task_run(args: argparse.Namespace) -> int:
             ("cost", f"${result.run.model_cost_usd:.6f}"),
             ("worker log", result.log_path),
             ("error", result.run.error or "—"),
+            ("summary", result.run.finish_summary or "—"),
         ]
     )
+    for limitation in result.run.limitations or []:
+        console.bullet(limitation)
     if result.run.state == WorkflowState.REVIEWING:
         console.print("")
         console.print(f"Next: maya task diff {result.run.id} && maya task review {result.run.id}")
-    return 0
+    # A blocked, failed or cancelled run is not a success for a script, even
+    # though the command itself completed. The state was already printed.
+    return (
+        1
+        if result.run.state
+        in {WorkflowState.BLOCKED, WorkflowState.FAILED, WorkflowState.CANCELLED}
+        else 0
+    )
 
 
 def cmd_task_status(args: argparse.Namespace) -> int:
@@ -670,8 +686,11 @@ def cmd_task_status(args: argparse.Namespace) -> int:
             ("tokens", run.model_tokens),
             ("cost", f"${run.model_cost_usd:.6f}"),
             ("error", run.error or "—"),
+            ("summary", run.finish_summary or "—"),
         ]
     )
+    for limitation in run.limitations or []:
+        console.bullet(limitation)
     for approval in payload["approvals"]:
         console.bullet(f"{approval['action']}: {approval['status']} ({approval['id']})")
     rounds = (run.details or {}).get("in_loop_check_rounds") or []
@@ -800,7 +819,7 @@ def cmd_task_review(args: argparse.Namespace) -> int:
             ("scope ok", "yes" if review.scope_ok else "NO"),
             ("secrets found", "yes" if review.secrets_found else "no"),
             ("tests modified", "yes" if review.tests_modified else "no"),
-            ("dependencies changed", "yes" if review.dependencies_changed else "no"),
+            ("dependencies changed", "yes" if review.dependency_changes else "no"),
             ("findings", len(review.findings)),
         ]
     )

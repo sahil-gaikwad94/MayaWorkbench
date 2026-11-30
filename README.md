@@ -110,6 +110,39 @@ claim about model quality. `maya release evidence --pytest-report …` assembles
 release record from real inputs (never guessed counts); see `docs/release-gates.md`
 for what each gate licenses and what a skip means.
 
+Measure the work a user actually supervised, not a demo. A corpus freezes real
+evidence bundles by content hash and adds explicit human labels:
+
+```bash
+maya eval corpus build runs/ --out corpus.json --name alpha-runs \
+  --judgements labels.json      # task_id -> human_decision, human_minutes, family, repo
+maya eval corpus validate corpus.json
+maya eval score --corpus corpus.json --out scorecard/
+```
+
+A scored corpus reports the verified-completion rate with a Wilson 95%
+interval, supervision minutes, verified tasks per human hour, median and
+per-verified-task cost, human agreement with the system's own verdict, and a
+separate rate for every family and repository — with failures kept in the
+denominator and unmeasured values reported as unmeasured. A bundle that changed
+since the corpus was frozen is an error, not a newer result. See
+[docs/phase-7-report.md](docs/phase-7-report.md).
+
+Give the agent the right knowledge, not all of it. Memory recall assembles a
+budgeted pack from confirmed, non-stale items, ranks it (lexically, or with an
+optional neural embedding provider), and reports every exclusion:
+
+```bash
+maya memory context --goal "how does the tokenizer split" --budget-tokens 1200
+maya semantic rank --query "tokenizer" --documents docs.json --endpoint https://…/v1/embeddings
+maya semantic cache status --endpoint https://…/v1/embeddings
+maya env brief .        # the same environment briefing the agent receives
+```
+
+Neural scores come from the configured provider and are cached by content and
+provider signature; the dependency-free default remains lexical hashing and
+says so. See [docs/phase-8-report.md](docs/phase-8-report.md).
+
 Turn a paper into reviewed, mapped claims:
 
 ```bash
@@ -232,11 +265,12 @@ logs/                    optional structured logs
 | `maya runner doctor\|profiles` | Report actual runtime enforcement and execution trust profiles |
 | `maya api serve\|health` | Local loopback JSON control plane with durable event streaming |
 | `maya skill list\|add\|enable\|disable\|promote\|export\|import\|seed\|run` | Versioned, user-governed reusable skills |
-| `maya eval score <bundle...>` | Score verified task completion per supervision hour and cost |
-| `maya env detect\|plan\|doctor` | Detect ecosystems and render argv-only provisioning plans |
-| `maya semantic evaluate <cases.json>` | Measure optional reranker vs lexical baseline |
+| `maya eval corpus build\|validate\|show` | Freeze real evidence bundles into a hash-pinned, labelled corpus |
+| `maya eval score` | Score a frozen corpus (or bundles) with intervals, per-family splits and cost per verified task |
+| `maya env detect\|plan\|doctor\|brief` | Detect ecosystems, render argv-only provisioning plans, or show the agent's environment briefing |
+| `maya semantic evaluate\|rank\|cache status\|cache clear` | Measure the reranker, rank documents by cached neural embeddings, or inspect the vector cache |
 | `maya verify proof\|check-proof` | Write/verify `.maya-proof.json` attestation envelopes |
-| `maya memory audit\|retention\|export-bundle\|import-bundle` | Conflict reports, retention, and portable memory bundles |
+| `maya memory audit\|retention\|export-bundle\|import-bundle\|context` | Conflict reports, retention, portable bundles, and a budgeted recall pack for a goal |
 | `maya experience record\|suggest` | Record failed attempts and recall confirmed prior attempts as advice |
 | `maya task cleanup\|export` | Remove the worktree or export a run bundle |
 | `maya worker [--once] [--run-id]` | Run the durable task worker process |
@@ -376,6 +410,16 @@ features:
   functional check declared, the decision is `INCONCLUSIVE`. Baseline
   comparison runs on the same host/interpreter; if the base revision cannot run
   the check, the report records `BASELINE_UNAVAILABLE` as a limitation.
+- **Scorecard labels are supplied, not sensed.** Supervision minutes and human
+  decisions in a run corpus come from a judgements file; the scorecard reports
+  an interval and says when a value is unmeasured, but it cannot detect
+  under-reported supervision. One corpus measures one arm — a fair comparison
+  remains a paired `eval run --control` over a shared corpus hash.
+- **Neural retrieval is opt-in plumbing, not a local model.** The embedding
+  cache, provider signature and fail-closed ranker make a configured provider
+  usable; the dependency-free default is lexical hashing. Recall relevance is
+  lexical unless a provider is configured, and salience weights are declared
+  constants rather than fitted values.
 - **Test integrity is structural, not semantic.** It detects common weakening
   patterns (deleted/skipped tests, reduced assertions, tautologies, inflated
   tolerances, config weakening), not every way a test can be gamed.
@@ -462,6 +506,8 @@ the previous index intact, invalid citations withhold the answer, and
 - [ADR 0008 — controlled engineering agent](docs/adr/0008-controlled-engineering-agent.md)
 - [ADR 0009 — verification and evidence](docs/adr/0009-verification-and-evidence.md)
 - [Phase 6 report](docs/phase-6-report.md)
+- [Phase 7 report — measured alpha: a frozen corpus of real runs](docs/phase-7-report.md)
+- [Phase 8 report — associative recall, cached neural retrieval, environment awareness and history access](docs/phase-8-report.md)
 - [Adversarial audit of Phase 6](docs/audit-phase-6.md) — 82 probes, 2 defects found and fixed
 - [ADR 0010 — experiment lab and memory](docs/adr/0010-experiment-lab-and-memory.md)
 - [ADR 0011 — deterministic finish gate and repair](docs/adr/0011-deterministic-finish-gate-and-repair.md)

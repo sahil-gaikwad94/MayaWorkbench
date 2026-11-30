@@ -14,7 +14,20 @@ from mayaworkbench.evaluation.live import (
     render_markdown as render_live_markdown,
     run_eval,
 )
-from mayaworkbench.evaluation.metrics import outcome_from_bundle, score
+from mayaworkbench.evaluation.corpus import (
+    CorpusError,
+    build_corpus as build_run_corpus,
+    corpus_errors,
+    load_corpus as load_run_corpus,
+    load_judgements,
+    save_corpus,
+    validate_corpus as validate_run_corpus,
+)
+from mayaworkbench.evaluation.metrics import (
+    outcome_from_bundle,
+    score,
+    unsupported_outcomes,
+)
 from mayaworkbench.evaluation.r2i import (
     bundled_seed_case,
     claims_from_artifact,
@@ -36,9 +49,38 @@ def register_evaluation_commands(sub: argparse._SubParsersAction) -> None:  # ty
     evaluation = sub.add_parser("eval", help="Score verified task completion from evidence bundles")
     subcommands = evaluation.add_subparsers(dest="eval_command", metavar="<action>")
     scoring = subcommands.add_parser("score", help="Score one or more verification bundles")
-    scoring.add_argument("bundle", nargs="+", help="Bundle directories containing report.json")
+    scoring.add_argument("bundle", nargs="*", help="Bundle directories containing report.json")
     scoring.add_argument("--human-minutes", type=float, default=0.0)
+    scoring.add_argument(
+        "--corpus",
+        help="Frozen corpus JSON from `maya eval corpus build` (labels and bundles travel together)",
+    )
+    scoring.add_argument("--out", help="Directory to write scorecard.json and scorecard.md")
     scoring.set_defaults(func=cmd_eval_score)
+
+    corpus = subcommands.add_parser(
+        "corpus", help="Freeze and validate a corpus of real run evidence bundles"
+    )
+    corpus_sub = corpus.add_subparsers(dest="corpus_command", metavar="<action>")
+    build = corpus_sub.add_parser("build", help="Freeze every bundle under a directory")
+    build.add_argument("root", help="Directory of bundle directories, or a single bundle")
+    build.add_argument("--out", required=True, help="Corpus JSON file to write")
+    build.add_argument("--name", help="Corpus name (default: the directory name)")
+    build.add_argument(
+        "--judgements", help="JSON mapping task_id to human labels and supervision minutes"
+    )
+    build.add_argument("--json", action="store_true", dest="eval_corpus_json")
+    build.set_defaults(func=cmd_eval_corpus_build)
+
+    validate = corpus_sub.add_parser("validate", help="Check a frozen corpus against its bundles")
+    validate.add_argument("corpus", help="Corpus JSON file")
+    validate.add_argument("--json", action="store_true", dest="eval_corpus_json")
+    validate.set_defaults(func=cmd_eval_corpus_validate)
+
+    show = corpus_sub.add_parser("show", help="Show a frozen corpus and its hash")
+    show.add_argument("corpus", help="Corpus JSON file")
+    show.add_argument("--json", action="store_true", dest="eval_corpus_json")
+    show.set_defaults(func=cmd_eval_corpus_show)
 
     r2i = subcommands.add_parser(
         "r2i", help="Evaluate claim extraction and claim-to-code mapping offline"
@@ -173,6 +215,14 @@ def cmd_eval_providers(args: argparse.Namespace) -> int:
     return 0
 
 
+def _eval_work_root(args: argparse.Namespace):
+    """Throwaway homes must sit beside the user's data, not on a shared /tmp."""
+    from pathlib import Path
+
+    home = getattr(args, "home", None)
+    return Path(home).expanduser() / "tmp" if home else None
+
+
 def _print_json(payload) -> None:
     import json
 
@@ -194,6 +244,7 @@ def cmd_eval_safety(args: argparse.Namespace) -> int:
         max_spend_usd=args.max_spend_usd,
         task_limit=args.task_limit,
         trace=True,
+        work_root=_eval_work_root(args),
     )
     if args.out:
         from pathlib import Path
@@ -246,15 +297,290 @@ def cmd_eval_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _score_corpus(args: argparse.Namespace):  # type: ignore[no-untyped-def]
+    """Score a frozen corpus; refuse to score evidence that drifted."""
+
+    if args.bundle:
+        raise UsageError(
+            "pass either bundle directories or --corpus, not both",
+            hint="A corpus already names its bundles, labels and hash.",
+        )
+    corpus_path = Path(args.corpus).expanduser().resolve()
+    try:
+        corpus = load_run_corpus(corpus_path)
+    except CorpusError as exc:
+        raise UsageError(str(exc), hint="Rebuild it with `maya eval corpus build`.") from exc
+    issues = validate_run_corpus(corpus, base_dir=corpus_path.parent)
+    errors = corpus_errors(issues)
+    if errors:
+        raise UsageError(
+            "the corpus cannot be scored as frozen: "
+            + "; ".join(issue.message for issue in errors[:5]),
+            hint="Re-export the changed bundles or freeze a new corpus; a scorecard "
+            "for evidence that moved is not evidence.",
+        )
+    outcomes = [
+        outcome_from_bundle(
+            corpus_path.parent / entry.bundle,
+            human_minutes=entry.human_minutes,
+            family=entry.family,
+            repo=entry.repo,
+            human_decision=entry.human_decision,
+        )
+        for entry in corpus.entries
+    ]
+    warnings = [
+        issue.as_dict() for issue in issues if issue.severity == "warning"
+    ]
+    return outcomes, {
+        "name": corpus.name,
+        "corpus_hash": corpus.corpus_hash,
+        "path": str(corpus_path),
+        "warnings": warnings,
+    }
+
+
 def cmd_eval_score(args: argparse.Namespace) -> int:
     console = args.console
-    outcomes = [
-        outcome_from_bundle(bundle, human_minutes=args.human_minutes)
-        for bundle in args.bundle
-    ]
-    payload = score(outcomes)
+    if getattr(args, "corpus", None):
+        outcomes, corpus_payload = _score_corpus(args)
+        payload = score(outcomes)
+        payload["corpus"] = corpus_payload
+    else:
+        if not args.bundle:
+            raise UsageError(
+                "provide at least one bundle directory or --corpus",
+                hint="`maya eval corpus build <dir> --out corpus.json` freezes real runs.",
+            )
+        outcomes = [
+            outcome_from_bundle(bundle, human_minutes=args.human_minutes)
+            for bundle in args.bundle
+        ]
+        payload = score(outcomes)
     payload["tasks_detail"] = [item.__dict__ for item in outcomes]
-    console.json(payload) if console.json_mode else console.print(json.dumps(payload, indent=2))
+    payload["unsupported"] = unsupported_outcomes(outcomes)
+    if getattr(args, "out", None):
+        out = Path(args.out).expanduser()
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "scorecard.json").write_text(
+            json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        (out / "scorecard.md").write_text(
+            render_scorecard_markdown(payload), encoding="utf-8"
+        )
+        payload["out_dir"] = str(out)
+    if console.json_mode:
+        console.json(payload)
+    else:
+        console.print(render_scorecard_markdown(payload))
+    return 0
+
+
+
+def _fmt_rate(value, interval) -> str:
+    if value is None:
+        return "unmeasured"
+    lo, hi = (interval or [0.0, 0.0])[:2]
+    return f"{value:.1%} (95% CI {lo:.1%}–{hi:.1%})"
+
+
+def render_scorecard_markdown(payload: dict[str, Any]) -> str:
+    """Render a scorecard for humans; every rate shows its interval."""
+
+    corpus = payload.get("corpus") or {}
+    lines = ["# MayaWorkbench run scorecard", ""]
+    if corpus:
+        lines.append(f"- corpus: `{corpus.get('name')}`")
+        lines.append(f"- corpus hash: `{corpus.get('corpus_hash')}`")
+    lines.extend(
+        [
+            f"- tasks: {payload['tasks']} ({payload['verified']} verified)",
+            f"- verified completion: {_fmt_rate(payload['rate'], payload['rate_ci'])}",
+            f"- supervision: {payload['supervision_minutes_total']:.0f} min total, "
+            f"{payload['supervision_minutes_verified']:.0f} min on verified work",
+            "- verified per human hour: "
+            + (
+                f"{payload['verified_per_human_hour']:.2f}"
+                if payload["verified_per_human_hour"] is not None
+                else "unmeasured"
+            ),
+            "- median cost: "
+            + (
+                f"${payload['median_cost_usd']:.2f}"
+                if payload["median_cost_usd"] is not None
+                else "unmeasured"
+            )
+            + ", cost per verified task: "
+            + (
+                f"${payload['cost_per_verified_task_usd']:.2f}"
+                if payload["cost_per_verified_task_usd"] is not None
+                else "unmeasured"
+            ),
+            "- human agreement: "
+            + _fmt_rate(payload["human_agreement_rate"], payload["human_agreement_rate_ci"])
+            + f" across {payload['human_reviewed']} reviewed task(s)",
+            "",
+        ]
+    )
+    families = payload.get("by_family") or {}
+    if families:
+        lines.append("## By family")
+        lines.append("")
+        lines.append("| family | tasks | verified | rate |")
+        lines.append("| --- | --- | --- | --- |")
+        for name, block in families.items():
+            lines.append(
+                f"| {name} | {block['tasks']} | {block['verified']} | "
+                f"{_fmt_rate(block['rate'], block['rate_ci'])} |"
+            )
+        lines.append("")
+    rows = payload.get("tasks_detail") or []
+    if rows:
+        lines.append("## Tasks")
+        lines.append("")
+        lines.append("| task | decision | verified | human | family | min |")
+        lines.append("| --- | --- | --- | --- | --- | --- |")
+        for row in rows:
+            verified = (
+                row["decision"] in {"ACCEPTED", "COMPLETED_WITH_LIMITATIONS"}
+                and row["verification_report_present"]
+                and row["evidence_complete"]
+            )
+            lines.append(
+                f"| {row['task_id']} | {row['decision']} | "
+                f"{'yes' if verified else 'no'} | {row['human_decision']} | "
+                f"{row['family']} | {row['human_minutes']:.0f} |"
+            )
+        lines.append("")
+    if payload.get("insufficient_data"):
+        lines.append("## Not measured")
+        lines.append("")
+        for note in payload["insufficient_data"]:
+            lines.append(f"- {note}")
+        lines.append("")
+    warnings = corpus.get("warnings") or []
+    if warnings:
+        lines.append("## Corpus warnings")
+        lines.append("")
+        for warning in warnings:
+            lines.append(f"- {warning['task_id']}: {warning['message']}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def cmd_eval_corpus_build(args: argparse.Namespace) -> int:
+    _enable_subcommand_json(args, "eval_corpus_json")
+    console = args.console
+    root = Path(args.root).expanduser().resolve()
+    try:
+        judgements = load_judgements(args.judgements) if args.judgements else {}
+        corpus = build_run_corpus(
+            root,
+            name=args.name or root.name,
+            judgements=judgements,
+        )
+        target = save_corpus(corpus, args.out, base_dir=root)
+    except CorpusError as exc:
+        raise UsageError(str(exc)) from exc
+    issues = validate_run_corpus(load_run_corpus(target), base_dir=target.parent)
+    payload = {
+        "path": str(target),
+        "name": corpus.name,
+        "corpus_hash": corpus.corpus_hash,
+        "tasks": len(corpus.entries),
+        "issues": [issue.as_dict() for issue in issues],
+        "reviewed": sum(
+            1 for entry in corpus.entries if entry.human_decision != "NOT_REVIEWED"
+        ),
+    }
+    if console.json_mode:
+        console.json(payload)
+        return 0
+    console.heading("Frozen run corpus")
+    console.kv(
+        [
+            ("corpus", corpus.name),
+            ("tasks", len(corpus.entries)),
+            ("reviewed", payload["reviewed"]),
+            ("corpus hash", corpus.corpus_hash),
+            ("written", target),
+        ]
+    )
+    for issue in issues:
+        console.note(f"{issue.severity}: {issue.task_id}: {issue.message}")
+    return 0
+
+
+def cmd_eval_corpus_validate(args: argparse.Namespace) -> int:
+    _enable_subcommand_json(args, "eval_corpus_json")
+    console = args.console
+    path = Path(args.corpus).expanduser().resolve()
+    try:
+        corpus = load_run_corpus(path)
+    except CorpusError as exc:
+        raise UsageError(str(exc)) from exc
+    issues = validate_run_corpus(corpus, base_dir=path.parent)
+    errors = corpus_errors(issues)
+    payload = {
+        "path": str(path),
+        "name": corpus.name,
+        "corpus_hash": corpus.corpus_hash,
+        "tasks": len(corpus.entries),
+        "valid": not errors,
+        "issues": [issue.as_dict() for issue in issues],
+    }
+    if console.json_mode:
+        console.json(payload)
+    else:
+        console.heading("Corpus validation")
+        console.kv(
+            [
+                ("corpus", corpus.name),
+                ("tasks", len(corpus.entries)),
+                ("corpus hash", corpus.corpus_hash),
+                ("valid", "yes" if not errors else "no"),
+            ]
+        )
+        for issue in issues:
+            console.note(f"{issue.severity}: {issue.task_id}: {issue.message}")
+    return 0 if not errors else 1
+
+
+def cmd_eval_corpus_show(args: argparse.Namespace) -> int:
+    _enable_subcommand_json(args, "eval_corpus_json")
+    console = args.console
+    path = Path(args.corpus).expanduser().resolve()
+    try:
+        corpus = load_run_corpus(path)
+    except CorpusError as exc:
+        raise UsageError(str(exc)) from exc
+    payload = corpus.model_dump(mode="json")
+    if console.json_mode:
+        console.json(payload)
+        return 0
+    console.heading(f"Corpus: {corpus.name}")
+    console.kv(
+        [
+            ("tasks", len(corpus.entries)),
+            ("corpus hash", corpus.corpus_hash),
+            ("schema", corpus.schema_version),
+        ]
+    )
+    console.table(
+        ["task", "family", "repo", "decision", "min", "evidence"],
+        [
+            [
+                entry.task_id,
+                entry.family,
+                entry.repo,
+                entry.human_decision,
+                f"{entry.human_minutes:.0f}",
+                entry.evidence_sha256[:12],
+            ]
+            for entry in corpus.entries
+        ],
+        max_column=40,
+    )
     return 0
 
 
@@ -423,6 +749,7 @@ def cmd_eval_run(args: argparse.Namespace) -> int:
             control_mode=bool(getattr(args, "control", False)),
             profile=profile,
             trace=bool(getattr(args, "trace", False)),
+            work_root=_eval_work_root(args),
         )
     except ValueError as exc:
         raise UsageError(f"Invalid evaluation run: {exc}") from exc

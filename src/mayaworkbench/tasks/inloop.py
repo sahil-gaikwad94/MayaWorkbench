@@ -54,7 +54,9 @@ _PYTEST_SUMMARY_RE = re.compile(
 
 #: Tools that only observe. Repeating one of these with identical arguments
 #: cannot change the workspace, so it is a progress signal, not a repair attempt.
-READ_ONLY_TOOLS = frozenset({"read_file", "list_files", "search_text", "git_status", "git_diff"})
+READ_ONLY_TOOLS = frozenset(
+    {"read_file", "list_files", "search_text", "git_status", "git_diff", "git_history"}
+)
 
 
 def strip_ansi(text: str) -> str:

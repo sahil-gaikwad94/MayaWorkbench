@@ -76,6 +76,7 @@ ToolName = Literal[
     "delete_file",
     "git_status",
     "git_diff",
+    "git_history",
     "run_command",
     "run_check",
     "open_session",
@@ -97,7 +98,15 @@ ToolName = Literal[
 #: gateway to exactly this set regardless of any contract grant — the profile is
 #: enforced in code, not by a prompt or a disabled UI button.
 READ_ONLY_TOOLS: frozenset[str] = frozenset(
-    {"read_file", "list_files", "search_text", "find_symbol", "git_status", "git_diff"}
+    {
+        "read_file",
+        "list_files",
+        "search_text",
+        "find_symbol",
+        "git_status",
+        "git_diff",
+        "git_history",
+    }
 )
 
 #: Capability required by each tool. A non-empty contract grant list is closed.
@@ -108,6 +117,7 @@ TOOL_CAPABILITIES: dict[str, tuple[str, ...]] = {
     "find_symbol": ("file.read",),
     "git_status": ("file.read",),
     "git_diff": ("file.read",),
+    "git_history": ("file.read",),
     "apply_patch": ("file.write",),
     "write_file": ("file.write",),
     "delete_file": ("file.write",),
@@ -223,6 +233,14 @@ class DeleteFileArgs(Record):
 
 class GitArgs(Record):
     pass
+
+
+class GitHistoryArgs(Record):
+    """Read-only search over commit messages and changed paths."""
+
+    query: str = Field(default="", max_length=200)
+    path: str | None = Field(default=None, max_length=500)
+    limit: int = Field(default=20, ge=1, le=50)
 
 
 class FindSymbolArgs(Record):
@@ -395,6 +413,7 @@ class ToolGateway:
             "delete_file",
             "git_status",
             "git_diff",
+            "git_history",
             "run_command",
             "run_check",
             "find_symbol",
@@ -499,6 +518,7 @@ class ToolGateway:
             "delete_file": DeleteFileArgs,
             "git_status": GitArgs,
             "git_diff": GitArgs,
+            "git_history": GitHistoryArgs,
             "run_command": RunCommandArgs,
             "run_check": RunCheckArgs,
             "find_symbol": FindSymbolArgs,
@@ -544,7 +564,7 @@ class ToolGateway:
         if tool == "run_command":
             argv = [redact(str(item)) for item in args.get("argv", [])]
             return {"argv": argv, "timeout_seconds": args.get("timeout_seconds")}
-        if tool in {"search_text", "find_symbol"}:
+        if tool in {"search_text", "find_symbol", "git_history"}:
             return {**args, "query": redact(str(args.get("query", "")))}
         return dict(args)
 
@@ -618,6 +638,8 @@ class ToolGateway:
             return self._git_status()
         if tool == "git_diff":
             return self._git_diff()
+        if tool == "git_history":
+            return self._git_history(args)
         if tool == "find_symbol":
             return self._find_symbol(args)
         if tool == "run_command":
@@ -810,6 +832,53 @@ class ToolGateway:
             summary="Read workspace Git diff",
             output=output,
             data={"staged": bool(staged), "unstaged": bool(unstaged)},
+        )
+
+    def _git_history(self, args: dict[str, Any]) -> ToolResult:
+        """Search commit subjects and changed paths in the task worktree.
+
+        This is read-only project history, not repository mutation: the same
+        bounded ``git log`` a developer would run. A repository without commits
+        returns an empty result instead of an error.
+        """
+        git = GitClient(self.workspace)
+        limit = int(args.get("limit", 20))
+        argv = [
+            "log",
+            f"--max-count={limit}",
+            "--no-color",
+            "--format=%H%x1f%aI%x1f%an%x1f%s",
+        ]
+        query = str(args.get("query") or "").strip()
+        if query:
+            argv.extend(["--regexp-ignore-case", f"--grep={query}"])
+        path = args.get("path")
+        if path:
+            self.policy.check_read(str(path))
+            argv.extend(["--", str(path)])
+        result = git.run(*argv, check=False)
+        if result.returncode != 0:
+            detail = (result.stderr or "").strip().splitlines()
+            reason = detail[-1] if detail else f"git log exited {result.returncode}"
+            if "does not have any commits" in reason or "unknown revision" in reason:
+                return ToolResult(
+                    tool="git_history",
+                    status=ToolCallStatus.SUCCEEDED,
+                    summary="No commits exist in this repository yet",
+                    output="",
+                    data={"commits": 0, "query": query, "path": path},
+                )
+            raise ToolError(f"git log failed: {reason[:300]}")
+        output = result.stdout_text.strip()
+        commits = [line for line in output.splitlines() if line.strip()]
+        if len(output) > 100_000:
+            output = output[:100_000] + "\n[truncated]"
+        return ToolResult(
+            tool="git_history",
+            status=ToolCallStatus.SUCCEEDED,
+            summary=f"Read {len(commits)} commit(s) from repository history",
+            output=output,
+            data={"commits": len(commits), "query": query, "path": path},
         )
 
     # ----------------------------------------------------------------- editing

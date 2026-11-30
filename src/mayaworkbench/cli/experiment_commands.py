@@ -572,7 +572,7 @@ def cmd_experiment_show(args: argparse.Namespace) -> int:
             ("content sha256", definition["content_sha256"]),
             ("usable seeds", ", ".join(str(seed) for seed in payload["usable_seeds"]) or "—"),
             ("approved by", definition.get("approved_by") or "—"),
-            ("approval reason", definition.get("approval_reason") or "—"),
+            ("approval reason", payload.get("approval_reason") or "—"),
         ]
     )
     console.section("Metrics")
@@ -676,7 +676,7 @@ def cmd_experiment_approve(args: argparse.Namespace) -> int:
             ("status", definition.status.value),
             ("approved by", definition.approved_by),
             ("approved at", definition.approved_at.isoformat() if definition.approved_at else "—"),
-            ("reason", definition.approval_reason or "—"),
+            ("reason", args.reason or "—"),
         ]
     )
     console.print("")
@@ -692,7 +692,7 @@ def cmd_experiment_revoke(args: argparse.Namespace) -> int:
         console.json(definition.model_dump(mode="json"))
         return 0
     console.heading(f"Revoked {definition.id}")
-    console.kv([("status", definition.status.value), ("reason", definition.revocation_reason or args.reason)])
+    console.kv([("status", definition.status.value), ("reason", definition.revoked_reason or args.reason)])
     return 0
 
 

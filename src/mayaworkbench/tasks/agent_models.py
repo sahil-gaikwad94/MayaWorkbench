@@ -24,6 +24,7 @@ AgentTool = Literal[
     "delete_file",
     "git_status",
     "git_diff",
+    "git_history",
     "run_command",
     "run_check",
     "finish",

@@ -40,6 +40,14 @@ current code; each code claim cites the commit or date it was true.
 - [ADR 0017](../adr/0017-model-provider-hardening.md) — provider-correct structured
   output, parameter adaptation, cache/tool semantics, hybrid streaming and honest
   failure/usage accounting for the OpenAI-compatible, Anthropic and Gemini adapters.
+- [Phase 7 report — measured alpha](../phase-7-report.md) — a frozen, hash-pinned
+  corpus of real run evidence and an honest scorecard (Wilson intervals,
+  per-family splits, supervision and cost per verified task).
+- [Phase 8 report — associative recall, cached neural retrieval, environment
+  awareness and history access](../phase-8-report.md) — provider-scoped
+  embedding cache with fail-closed ranking, budgeted memory recall with explicit
+  exclusions, an environment brief injected into orientation, and a read-only
+  `git_history` tool.
 - [Release evidence 2026-11-23](../reports/test-run-2026-11-23.json) — machine-readable
   full-suite record (834 collected, 827 passed, 7 skipped, 0 failed) with the JUnit XML
   beside it.
