@@ -1012,7 +1012,45 @@ def _uid_process_count() -> int | None:
     return count
 
 
+def _group_process_states(pgid: int) -> list[str] | None:
+    """Process states for members of ``pgid`` from /proc, or None if unavailable."""
+    try:
+        entries = os.listdir("/proc")
+    except OSError:  # pragma: no cover - non-Linux or restricted /proc
+        return None
+    states: list[str] = []
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat", encoding="ascii", errors="replace") as handle:
+                line = handle.read()
+        except OSError:
+            continue
+        # ``comm`` is parenthesised and may contain spaces or parentheses, so
+        # split after the *last* ')': state ppid pgrp ... follow it.
+        _, _, tail = line.rpartition(")")
+        fields = tail.split()
+        if len(fields) < 3 or not fields[2].isdigit():
+            continue
+        if int(fields[2]) == pgid:
+            states.append(fields[0])
+    return states
+
+
 def _group_alive(pgid: int) -> bool:
+    """True only when a member of ``pgid`` is still executing.
+
+    A killed child can become a zombie that the reaper (PID 1 in many
+    containers) never collects. ``killpg(pgid, 0)`` and ``kill(pid, 0)`` both
+    succeed for a zombie even though nothing is running, so a pure signal probe
+    reports a process leak that does not exist. /proc states ``Z``/``X`` are
+    therefore not counted as alive. When /proc is unavailable the conservative
+    signal probe remains the fallback.
+    """
+    states = _group_process_states(pgid)
+    if states:
+        return any(state not in {"Z", "X", "x"} for state in states)
     try:
         os.killpg(pgid, 0)
     except ProcessLookupError:

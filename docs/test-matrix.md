@@ -187,7 +187,30 @@ TMPDIR=/dev/shm/maya-tmp python -m pytest -q \
   tests/test_research_cli.py
 ```
 
-Result: 160 passed, 0 failed; `python -m compileall -q src` exit 0. This is a
-partial run. The full suite cannot run in this VM because the workspace is a 9p
-mount refused by the SQLite guard and the only writable tmpfs is `noexec`; the
-last full-suite result above (2026-11-23) remains the canonical one.
+Result: 160 passed, 0 failed; `python -m compileall -q src` exit 0. That was a
+partial run.
+
+### Full-suite result after the second audit pass (2026-11-30)
+
+```
+971 collected, 964 passed, 7 skipped, 0 failed, 0 errors
+```
+
+The suite ran in 22 batches (the full suite OOMs in one process on this host).
+The 96 DB-backed files used `TMPDIR=/dev/shm` (local tmpfs); the three files
+that must execute a fake OCI client or an LSP binary —
+`test_execution_backends`, `test_container_sessions`, `test_lsp_client` — used
+`TMPDIR=/tmp`, because the workspace is a 9p mount the SQLite guard refuses and
+`/dev/shm` is mounted `noexec`. Every batch exited 0 and the JUnit records were
+summed. This split is an environment workaround, not a product setting. The
+seven skips are the three opt-in OCI tests (`MAYA_OCI_LIVE` unset), three opt-in
+live-model tests (`MAYA_LIVE_MODEL` unset) and the Playwright-gated browser
+smoke test; a skip never counts as a pass. `python -m compileall -q src` also
+exits 0.
+
+The second audit pass added three regression tests there — malformed bundle
+manifests fail closed, malformed attestation manifests are typed failures, and
+JSON control-plane responses are secret-scrubbed with the full security
+headers — and corrected the two process-containment assertions so an unreaped
+zombie is reported as dead while a live descendant is still a failure. Details:
+[docs/audit-2026-11-30-second-pass.md](audit-2026-11-30-second-pass.md).

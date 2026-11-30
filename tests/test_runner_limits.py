@@ -22,6 +22,25 @@ from mayaworkbench.workspace.runner import (
 )
 
 
+def _assert_not_running(pid: int) -> None:
+    """A killed child is gone or a zombie; a zombie executes nothing.
+
+    ``os.kill(pid, 0)`` still succeeds for a zombie, and in this VM PID 1 does
+    not reap, so the assertion is "not executing" rather than "pid reusable".
+    """
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return
+    state = ""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as handle:
+            state = handle.read().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        pass
+    assert state in {"Z", "X"}, f"process {pid} is still running (state={state!r})"
+
+
 def _runner(tmp_path: Path, **overrides) -> CommandRunner:
     policy = CommandPolicy(
         profile="CPU_SMOKE",
@@ -150,8 +169,7 @@ def test_fork_bomb_is_stopped_by_the_supervisor_and_reported_honestly(tmp_path):
     ]
     assert len(pids) == 200
     for pid in pids:
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+        _assert_not_running(pid)
 
 
 @pytest.mark.parametrize(

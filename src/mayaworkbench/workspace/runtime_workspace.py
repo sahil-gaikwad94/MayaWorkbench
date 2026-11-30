@@ -53,62 +53,6 @@ __all__ = [
 ]
 
 
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def manifest(path: Path) -> dict[str, str]:
-    """Content manifest of a task-visible tree (relative path -> sha256).
-
-    Delegates to the canonical sanitizer so the original snapshot, the
-    sanitized reference and the writable overlay are directly comparable.
-    """
-
-    return sanitize.tree_manifest(path)
-
-
-def populate_overlay(
-    source: Path,
-    overlay: Path,
-    *,
-    max_files: int = MAX_OVERLAY_FILES,
-    max_bytes: int = MAX_OVERLAY_BYTES,
-) -> dict[str, str]:
-    """Copy a clean, secret-free snapshot into a writable task overlay.
-
-    Returns the manifest of copied files. Raising here blocks the task before
-    the first command: an incomplete overlay must never be presented as the
-    exact tree that will be verified.
-    """
-
-    tree = _bounded_copy(Path(source), Path(overlay), max_files=max_files, max_bytes=max_bytes)
-    return tree.manifest
-
-
-def _bounded_copy(
-    source: Path, overlay: Path, *, max_files: int, max_bytes: int
-) -> sanitize.SanitizedTree:
-    overlay.mkdir(parents=True, exist_ok=True, mode=0o700)
-    copied: dict[str, str] = {}
-    total = 0
-    for item in sanitize.iter_source_files(
-        source, max_files=max_files, max_bytes=max_bytes, max_file_bytes=MAX_OVERLAY_FILE_BYTES
-    ):
-        target = overlay / item.path
-        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        target.write_bytes(item.data)
-        copied[item.path] = _sha256(item.data)
-        total += item.size
-    return sanitize.SanitizedTree(
-        root=overlay,
-        manifest=copied,
-        policy_version=sanitize.POLICY_VERSION,
-        policy_sha256=sanitize.policy_sha256(),
-        files=len(copied),
-        bytes=total,
-    )
-
-
 SANITIZED_SOURCE_POLICY_VERSION = "2"
 
 

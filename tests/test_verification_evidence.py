@@ -564,3 +564,21 @@ def test_bundle_rejects_report_that_disagrees_with_checks(tmp_path) -> None:
     result = verify_bundle(bundle.path)
     assert not result.ok
     assert any("check_ids" in error for error in result.errors)
+
+
+def test_malformed_bundle_manifests_fail_closed_instead_of_crashing(tmp_path) -> None:
+    """A tampered manifest is a verdict, never an exception out of the verifier."""
+    for index, manifest in enumerate(
+        (
+            {"files": [1]},
+            {"files": [{"name": "report.json"}]},
+            {"files": [{"name": "report.json", "sha256": "not-a-digest", "bytes": 2}]},
+            {"files": {"report.json": "x"}},
+            {"files": []},
+        )
+    ):
+        bundle = write_bundle(tmp_path / f"malformed-{index}", _bundle_payloads())
+        (bundle.path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        result = verify_bundle(bundle.path)
+        assert result.ok is False
+        assert result.errors

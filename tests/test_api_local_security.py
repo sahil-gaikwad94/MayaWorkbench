@@ -16,6 +16,7 @@ sent, so a browser cannot read their bodies cross-origin.
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import threading
 from urllib.parse import urlsplit
@@ -122,6 +123,41 @@ def test_read_only_get_carries_security_headers(api):
     assert status == 200 and payload["status"] == "ok"
     assert headers["cache-control"] == "no-store"
     assert headers["referrer-policy"] == "no-referrer"
+
+
+def test_json_responses_scrub_secrets_and_send_security_headers() -> None:
+    from mayaworkbench.api.server import ControlPlaneHandler
+
+    # The scrubber must be part of the *effective* implementation: a duplicate
+    # later definition used to shadow the scrubbing version silently.
+    assert "scrub_secrets" in ControlPlaneHandler._send_json.__code__.co_names
+
+    handler = ControlPlaneHandler.__new__(ControlPlaneHandler)
+    captured: dict = {"headers": []}
+    handler.send_response = lambda status: captured.update(status=status)
+    handler.send_header = lambda key, value: captured["headers"].append((key, value))
+    handler.end_headers = lambda: None
+    handler.wfile = io.BytesIO()
+
+    handler._send_json(
+        200,
+        {
+            "tool_output": "credential AKIA" + "A" * 16,
+            "provider": ["sk-" + "b" * 40],
+        },
+    )
+
+    body = handler.wfile.getvalue().decode("utf-8")
+    assert "AKIA" not in body
+    assert "sk-b" not in body
+    assert body.count("[REDACTED]") == 2
+    headers = dict(captured["headers"])
+    assert captured["status"] == 200
+    assert headers["Cache-Control"] == "no-store"
+    assert headers["X-Frame-Options"] == "DENY"
+    assert headers["Referrer-Policy"] == "no-referrer"
+    assert headers["Cross-Origin-Resource-Policy"] == "same-origin"
+    assert headers["X-Content-Type-Options"] == "nosniff"
 
 
 def test_remote_bind_requires_an_explicit_opt_in(services, monkeypatch):

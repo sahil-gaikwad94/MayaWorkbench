@@ -375,7 +375,10 @@ def _filesystem_type(path: Path) -> str | None:
 
 
 def _assert_local_filesystem(path: Path) -> None:
-    fs_type = filesystem_type(path)
+    # Go through the module-level seam (``_filesystem_type``) rather than the
+    # public helper: the guard must be exercisable on a local host, otherwise
+    # its only regression test silently passes by depending on the host mount.
+    fs_type = _filesystem_type(path)
     if fs_type is None:
         return
     if fs_type in _SHARED_FILESYSTEMS:

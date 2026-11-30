@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from datetime import timedelta
 from pathlib import Path
 
@@ -19,6 +20,21 @@ from mayaworkbench.ids import new_ulid
 from mayaworkbench.workspace.policy import PathPolicy
 from mayaworkbench.workspace.runner import CommandPolicy, CommandRunner
 from mayaworkbench.workspace.tools import ToolGateway
+
+
+def _assert_not_running(pid: int) -> None:
+    """A killed child is gone or a zombie; a zombie executes nothing."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return
+    state = ""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as handle:
+            state = handle.read().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        pass
+    assert state in {"Z", "X"}, f"process {pid} is still running (state={state!r})"
 
 
 def build_gateway(
@@ -286,8 +302,7 @@ def test_background_child_is_terminated_when_leader_exits(services, indexed, tmp
     import os
 
     pid = int((workspace / "child.pid").read_text().strip())
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    _assert_not_running(pid)
 
 
 def test_large_output_is_truncated_but_the_command_succeeds(services, indexed, tmp_path):

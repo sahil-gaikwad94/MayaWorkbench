@@ -154,19 +154,6 @@ class ControlPlaneHandler(BaseHTTPRequestHandler):
                 hint="Retry shortly, or bind the control plane to a trusted loopback address only.",
             )
 
-    def _send_json(self, status: int, payload: Any) -> None:
-        data = json.dumps(
-            scrub_secrets(payload), ensure_ascii=False, sort_keys=False, default=str
-        ).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.end_headers()
-        self.wfile.write(data)
-
     def _send_mapped(self, mapped: ApiError) -> None:
         self._send_json(mapped.status, mapped.to_payload())
 
@@ -183,7 +170,12 @@ class ControlPlaneHandler(BaseHTTPRequestHandler):
         return parse_body(self.rfile.read(length))
 
     def _send_json(self, status: int, payload: Any) -> None:
-        data = json.dumps(payload, ensure_ascii=False, sort_keys=False, default=str).encode("utf-8")
+        # Last-line secret scrubber: route payloads may embed tool output or
+        # provider text, and a credential-shaped substring must never be echoed
+        # by the control plane even if a backend forgot to redact it.
+        data = json.dumps(
+            scrub_secrets(payload), ensure_ascii=False, sort_keys=False, default=str
+        ).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))

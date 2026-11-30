@@ -370,6 +370,31 @@ passed across `test_attestation`, `test_verification`,
 `test_experiments`, `test_experiment_comparison`, `test_experiment_stats`,
 `test_task_cli`, `test_task_workflow`, `test_task_budget`, `test_cli`,
 `test_runner_bundles`, `test_evaluation_r2i` and `test_research_cli`;
-`python -m compileall -q src` passes. The full suite cannot run on this VM's 9p
-workspace (SQLite guard) with only a `noexec` tmpfs as an alternative, so no
-full-suite result is claimed here.
+`python -m compileall -q src` passes. That pass was partial; the second audit
+pass below ran the whole suite in batches with an exec-capable temporary root.
+
+## 2026-11-30 second end-to-end audit pass (security boundaries)
+
+Fresh-eyes review of the whole product: the scripted adversarial harnesses, the
+full deterministic suite, a real CLI flow, and a source review of the evidence,
+API, storage, execution and archive boundaries, probed with malformed input.
+Six defects were found and fixed; the suite covers every fix (three new
+regression tests and two corrected containment assertions). Detail:
+[docs/audit-2026-11-30-second-pass.md](docs/audit-2026-11-30-second-pass.md).
+
+| Defect | Cause | Fix | Test |
+|---|---|---|---|
+| `verify bundle` crashed with `TypeError`/`KeyError` on a tampered manifest | entries were indexed before their type, name, digest and size were validated | `_validate_entries` returns well-formed entries plus named errors; unreadable listed files are reported | `tests/test_verification_evidence.py` |
+| Attestation verification crashed with `UnicodeEncodeError` on a non-ASCII `root_sha256`, and `_root_hash` crashed on malformed entries | the untrusted manifest root/entries were trusted | `_manifest_root` validates a 64-hex root and entry digests; sign/attest refuse a malformed or inconsistent manifest; verify returns typed errors | `tests/test_attestation.py` |
+| The control plane never applied its last-line secret scrubber | `_send_json` was defined twice; the effective definition omitted `scrub_secrets` and the shadowed one lacked the CORP/referrer headers | one implementation with the scrubber and the full header set | `tests/test_api_local_security.py` |
+| The SQLite shared-filesystem guard could not be exercised and failed on a local host | the guard bypassed the `_filesystem_type` seam its test patches | the guard uses the seam | `tests/test_scale_guards.py` |
+| `cleanup_succeeded` reported a false leak after a successful kill | `killpg(...,0)` succeeds for an unreaped zombie (PID 1 in containers) | `_group_alive` reads `/proc` states and only counts executing members; signal probe is the fallback | `tests/test_runner_limits.py`, `tests/test_tool_gateway_runner.py` |
+| `runtime_workspace.py` defined `_sha256`, `manifest` and `populate_overlay` twice (dead `_bounded_copy`) | merge artifact | removed the shadowed definitions; behaviour unchanged | `tests/test_runtime_workspace.py` |
+
+Verification in this VM: `compileall` exit 0; **971 collected, 964 passed, 7
+skipped, 0 failed** across 22 batches (96 DB-backed files on `TMPDIR=/dev/shm`,
+the three exec-dependent files on `TMPDIR=/tmp` because the workspace is 9p and
+the tmpfs is `noexec`); adversarial harnesses **82/82 PASS**. The seven skips are
+the three opt-in OCI tests, three opt-in live-model tests and the Playwright
+smoke test; a skip is not a pass. No container-isolation or real-provider claim
+is licensed by this run.

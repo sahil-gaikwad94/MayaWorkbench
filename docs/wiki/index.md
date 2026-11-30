@@ -51,3 +51,7 @@ current code; each code claim cites the commit or date it was true.
 - [Release evidence 2026-11-23](../reports/test-run-2026-11-23.json) — machine-readable
   full-suite record (834 collected, 827 passed, 7 skipped, 0 failed) with the JUnit XML
   beside it.
+- [Second end-to-end audit 2026-11-30](../audit-2026-11-30-second-pass.md) — six
+  defects found and fixed at the evidence, API, storage, execution and merge
+  boundaries, with the full-suite count (971 collected, 964 passed, 7 skipped,
+  0 failed) and the environment split used to obtain it.

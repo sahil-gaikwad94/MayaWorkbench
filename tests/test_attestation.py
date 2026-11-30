@@ -22,6 +22,7 @@ from mayaworkbench.verification.attestation import (
     verify_proof,
     write_proof,
 )
+from mayaworkbench.errors import VerificationError
 from mayaworkbench.verification.bundle import verify_bundle, write_bundle
 
 
@@ -229,3 +230,25 @@ def test_sign_run_bundle_fails_closed_on_malformed_archive(tmp_path):
     broken.write_bytes(b"not a gzip archive")
     with pytest.raises(Exception, match="Cannot sign run bundle"):
         sign_run_bundle(broken, key="runner-key")
+
+
+def test_malformed_manifest_is_a_typed_failure_not_a_crash(tmp_path):
+    """A hostile manifest root or file list must be refused, never crash."""
+    bundle = _bundle(tmp_path)
+    manifest_path = bundle / "manifest.json"
+    (bundle / "attestation.json").write_text(
+        json.dumps({"level": "SIGNED_BY_USER", "root_sha256": "x", "signature": "x"})
+    )
+    for manifest in (
+        {"files": [1]},
+        {"files": [{"name": "report.json"}]},
+        {"files": [], "root_sha256": "héllo"},
+        {"files": [], "root_sha256": "f" * 64},
+    ):
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        result = verify_attestation(bundle, key="signing-key")
+        assert result["ok"] is False
+        assert result["verified"] is False
+        assert result["error"]
+        with pytest.raises(VerificationError):
+            sign_bundle(bundle, key="signing-key")

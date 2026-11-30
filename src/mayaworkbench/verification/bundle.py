@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,50 @@ def _root_hash(entries: list[dict[str, Any]]) -> str:
         for entry in sorted(entries, key=lambda item: item["name"])
     )
     return _sha256(lines.encode("utf-8"))
+
+
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _validate_entries(entries: Any) -> tuple[list[dict[str, Any]], list[str]]:
+    """Split a manifest file list into well-formed entries and named problems.
+
+    A bundle manifest is untrusted input: it may have been hand-edited or
+    rewritten by an attacker. Every field used later is checked here so a
+    malformed manifest is reported as a failed verification instead of raising
+    ``TypeError``/``KeyError`` out of the verifier — a crash is not a verdict.
+    """
+
+    if not isinstance(entries, list) or not entries:
+        return [], ["manifest has no files"]
+    valid: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            errors.append("manifest contains a malformed file entry")
+            continue
+        name = entry.get("name")
+        digest = entry.get("sha256")
+        size = entry.get("bytes")
+        if not isinstance(name, str) or not name:
+            errors.append("manifest contains a file entry with no name")
+            continue
+        if (
+            Path(name).is_absolute()
+            or ".." in Path(name).parts
+            or "\\" in name
+            or name == MANIFEST_NAME
+        ):
+            errors.append(f"unsafe path in manifest: {name}")
+            continue
+        if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+            errors.append(f"manifest entry for {name} has an invalid sha256")
+            continue
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            errors.append(f"manifest entry for {name} has an invalid byte count")
+            continue
+        valid.append({"name": name, "sha256": digest, "bytes": size})
+    return valid, errors
 
 
 @dataclass
@@ -62,7 +107,7 @@ def write_bundle(destination: str | Path, payloads: dict[str, bytes]) -> BundleR
     entries: list[dict[str, Any]] = []
     for name, data in sorted(payloads.items()):
         relative = Path(name)
-        if relative.is_absolute() or ".." in relative.parts:
+        if not name or relative.is_absolute() or ".." in relative.parts or "\\" in name:
             raise VerificationError(f"Invalid bundle path: {name}")
         path = target / relative
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -98,32 +143,31 @@ def verify_bundle(directory: str | Path) -> BundleVerification:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return BundleVerification(ok=False, errors=[f"manifest.json is unreadable: {exc}"])
-    entries = manifest.get("files")
-    if not isinstance(entries, list) or not entries:
-        return BundleVerification(ok=False, manifest=manifest, errors=["manifest has no files"])
+    entries, entry_errors = _validate_entries(manifest.get("files"))
+    errors.extend(entry_errors)
+    if not entries:
+        return BundleVerification(
+            ok=False,
+            manifest=manifest,
+            errors=errors or ["manifest has no files"],
+        )
     listed: dict[str, dict[str, Any]] = {}
     for entry in entries:
-        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
-            errors.append("manifest contains a malformed file entry")
-            continue
         name = entry["name"]
-        if (
-            Path(name).is_absolute()
-            or ".." in Path(name).parts
-            or name == MANIFEST_NAME
-        ):
-            errors.append(f"unsafe path in manifest: {name}")
-            continue
         listed[name] = entry
         path = target / name
         if not path.is_file():
             errors.append(f"listed file is missing: {name}")
             continue
-        data = path.read_bytes()
-        if len(data) != entry.get("bytes"):
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            errors.append(f"listed file is unreadable: {name} ({exc.strerror})")
+            continue
+        if len(data) != entry["bytes"]:
             errors.append(f"size mismatch for {name}")
         digest = _sha256(data)
-        if digest != entry.get("sha256"):
+        if digest != entry["sha256"]:
             errors.append(f"hash mismatch for {name}")
     expected_root = _root_hash(entries)
     if manifest.get("root_sha256") != expected_root:
