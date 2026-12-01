@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from mayaworkbench.domain.enums import GenesisStatus, ScaffoldStrategy
@@ -30,6 +31,11 @@ def _read_idea(args: argparse.Namespace) -> str:
         return path.read_text(encoding="utf-8")
     if getattr(args, "idea", None):
         return args.idea
+    # No argument: read a piped idea, but never block waiting on a terminal.
+    if not sys.stdin.isatty():
+        piped = sys.stdin.read()
+        if piped.strip():
+            return piped
     raise SystemExit(
         "Provide an idea as text, with --from-file <path>, or pipe it on stdin.\n"
         'Example: maya genesis start "a CLI that renames photos by date"'
