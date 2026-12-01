@@ -398,3 +398,37 @@ the tmpfs is `noexec`); adversarial harnesses **82/82 PASS**. The seven skips ar
 the three opt-in OCI tests, three opt-in live-model tests and the Playwright
 smoke test; a skip is not a pass. No container-isolation or real-provider claim
 is licensed by this run.
+
+## 2026-12-01 project genesis (idea -> specified, scaffolded, pinnable project)
+
+The workbench could only modify repositories that already existed: a task
+requires a pinned snapshot, and a snapshot requires a commit. A greenfield
+project therefore had nowhere to start. This work package adds the first commit
+without weakening any existing guarantee.
+
+The design decision worth recording: genesis is a **bridge, not a parallel
+pipeline**. It produces a real Git commit and pins a real snapshot, and then
+hands off to the existing contract/approval/tool-gateway/verification machinery.
+Nothing downstream knows or cares that a tree was generated, so generated code
+cannot get a weaker verification path.
+
+| Capability | Implementation | Test | Status |
+|---|---|---|---|
+| Deterministic idea analysis (requirements, project kind + evidence, stack, criteria, questions) | `genesis/analysis.py` | `tests/test_genesis.py` | `SHIPPED` (keyword/clause heuristics; no model required; not domain understanding) |
+| Clarifying questions generated from what the idea omits | `genesis/analysis.py::_questions_for`, `GenesisService.start` | `tests/test_genesis.py` | `SHIPPED` |
+| Unanswered questions become recorded `ASSUMED` decisions, never invented requirements | `GenesisService.answer_all` + `GenesisDecision` invariant (an `ASSUMED` decision must carry a rationale) | `tests/test_genesis.py` | `SHIPPED` |
+| Versioned, hash-addressed specification with `AC<n>` criteria | `GenesisSpec`, `GenesisService.write_spec` | `tests/test_genesis.py` | `SHIPPED` |
+| Versioned implementation plan with declared verification commands | `GenesisPlan`, `GenesisService.write_plan` | `tests/test_genesis.py` | `SHIPPED` |
+| Declared scaffold templates for six project kinds (CLI, API, web, library, automation, ML experiment) | `genesis/scaffold.py` | `tests/test_genesis.py` (runs each template's own commands) | `SHIPPED` (standard library only) |
+| Scaffold writes, first commit, repository attach and snapshot pin | `GenesisService.scaffold`, `_initial_commit` | `tests/test_genesis.py` | `SHIPPED` |
+| Handoff to an ordinary contracted task whose checks are the plan's commands | `GenesisService.handoff` | `tests/test_genesis.py` | `SHIPPED` |
+| Path/size/containment safety for written files | `genesis/scaffold.py` (`validate_relative_path`, `write_scaffold`) | `tests/test_genesis.py` | `SHIPPED` |
+| CLI surface: `start`, `list`, `show`, `answer`, `spec`, `plan`, `scaffold`, `handoff`, `run` | `cli/genesis_commands.py` | `tests/test_genesis.py` | `SHIPPED` |
+| Model-authored scaffold files (`--strategy MODEL`) | `ScaffoldStrategy.MODEL` + `extra_files` writer path | `tests/test_genesis.py` (rendering and provenance only) | `PARTIAL` — the renderer, provenance and refusal rails exist; no provider is wired to *propose* files yet, and no live-model run is claimed |
+| Generating a project larger than a scaffold (multi-module implementation, dependency choices, migrations) | — | — | `NOT_STARTED` — this is what the handoff task is for |
+
+Honest bounds: the specification is derived by text heuristics, so its criteria
+describe what the sentence said, not what the domain needs. `ASSUMED` stack
+choices are labelled. A scaffold is the smallest tree that builds and can be
+pinned; it is not a finished or secure application, and nothing here claims
+otherwise.

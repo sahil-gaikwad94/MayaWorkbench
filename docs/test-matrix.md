@@ -214,3 +214,30 @@ JSON control-plane responses are secret-scrubbed with the full security
 headers — and corrected the two process-containment assertions so an unreaped
 zombie is reported as dead while a live descendant is still a failure. Details:
 [docs/audit-2026-11-30-second-pass.md](audit-2026-11-30-second-pass.md).
+
+## 2026-12-01 project genesis
+
+New: `tests/test_genesis.py` (36 tests). It covers the deterministic analysis,
+all six scaffold templates, path/containment refusal, out-of-order stage refusal,
+`ASSUMED`-decision provenance, versioning, the real commit and snapshot pin, the
+handoff contract, and the CLI end to end.
+
+The strongest assertions are the ones that execute something: three tests run a
+generated scaffold's own declared verification commands in a subprocess and
+require exit 0, and the scaffold test re-reads `git rev-parse HEAD` and
+`git status --porcelain` to prove the commit is real and the tree is clean.
+
+```
+python -m compileall -q src                  # exit 0
+1004 collected, 1003 passed, 1 skipped, 0 failed
+```
+
+Run in batches, as before: DB-backed files on `TMPDIR=/dev/shm`, and the
+exec-dependent files (`test_container_sessions`, `test_execution_backends`,
+`test_lsp_client`) on `TMPDIR=/tmp`, because this VM's tmpfs is `noexec` while
+its `/tmp` and workspace are 9p and the SQLite guard refuses a shared
+filesystem. That split is an environment workaround, not a product setting. The
+single skip is the Playwright-gated browser smoke test; a skip is never a pass.
+
+Not exercised here: a live model proposing scaffold files (`MODEL` strategy), and
+any container isolation. Neither is claimed.

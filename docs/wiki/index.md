@@ -55,3 +55,35 @@ current code; each code claim cites the commit or date it was true.
   defects found and fixed at the evidence, API, storage, execution and merge
   boundaries, with the full-suite count (971 collected, 964 passed, 7 skipped,
   0 failed) and the environment split used to obtain it.
+
+### 2026-12-01 — greenfield genesis, as a bridge rather than a second pipeline
+
+**Decision.** Add project genesis (idea -> specification -> plan -> scaffold ->
+pinned snapshot -> contracted task), and make the scaffold end by producing a
+real commit and an *ordinary* task contract.
+
+**Why not a bespoke generator.** The workbench's value is that a change is
+verified against declared checks. A generator that produced files and declared
+itself successful would be the exact failure mode this product exists to remove.
+So genesis only supplies the thing the pipeline structurally lacked — a first
+commit — and then reuses every existing gate.
+
+**Why the deterministic path is primary.** A spec that exists only inside a model
+response cannot be reproduced, diffed or audited, and a machine with no provider
+key would get nothing. `genesis/analysis.py` is model-free and pure, so the same
+idea yields the same specification twice. A model is an optional enrichment, not
+a dependency.
+
+**Why unanswered questions become assumptions.** Proceeding silently produces a
+specification that looks complete and is not. `GenesisDecision` refuses to
+construct an `ASSUMED` decision without a rationale, so the gap is durable and
+visible.
+
+**Why scaffold commands must pass immediately.** The first handoff declares the
+plan's commands as its verification checks. If the scaffold did not already
+satisfy them, the very first verification claim in a new project would be false.
+Tests execute those commands rather than asserting they exist.
+
+**Consequence.** Greenfield projects are now indistinguishable from existing ones
+after handoff: same contract, same approvals, same tool gateway, same evidence
+bundles. No new trust boundary was introduced.

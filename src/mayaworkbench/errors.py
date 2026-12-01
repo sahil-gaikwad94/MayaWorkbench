@@ -196,6 +196,10 @@ class ExperimentError(MayaError):
     code = "EXPERIMENT_ERROR"
 
 
+class GenesisError(MayaError):
+    """A project-genesis stage was requested out of order or is unsafe to run."""
+
+
 class ProjectMemoryError(MayaError):
     """Durable project memory could not be recorded or changed."""
 
@@ -233,4 +237,5 @@ __all__ = [
     "ExperimentError",
     "ProjectMemoryError",
     "BudgetError",
+    "GenesisError",
 ]

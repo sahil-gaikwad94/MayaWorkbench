@@ -108,6 +108,48 @@ artifacts from one stage are usable as evidence in the next.
 
 ## A tour of the workbench
 
+### Start a project from an idea
+
+```bash
+maya genesis start "a CLI that tracks expenses, stores them locally, and prints a monthly summary"
+maya genesis answer <slug> 1 --answer "add, list, delete, summary"
+maya genesis answer <slug> --assume "standard library only, no third-party dependencies"
+maya genesis spec <slug> --show
+maya genesis plan <slug> --show
+maya genesis scaffold <slug> --path ./expenses
+maya genesis handoff <slug>
+```
+
+Or the whole pipeline in one call:
+
+```bash
+maya genesis run <slug> --path ./expenses --assume "standard library only"
+```
+
+This is the greenfield counterpart to pinning an existing repository. A task needs
+a snapshot, and a snapshot needs a commit — so a brand-new project needs something
+to create the *first* commit. Genesis does exactly that and nothing more:
+
+1. **Read the idea.** Deterministic analysis extracts requirements, detects the
+   project kind (CLI, API, web app, library, automation, ML experiment), and
+   records its evidence. No model required.
+2. **Ask what the idea does not say.** Clarifying questions are generated from the
+   gaps. A question you skip becomes an `ASSUMED` decision with a recorded
+   rationale — never a fabricated requirement.
+3. **Write a specification and a plan.** Versioned, hash-addressed, reviewable
+   Markdown with numbered acceptance criteria (`AC1`, `AC2`, …).
+4. **Scaffold a real tree.** A declared, standard-library-only skeleton plus
+   `SPEC.md`, `PLAN.md` and a README, committed as a real 40-character commit and
+   pinned as a snapshot.
+5. **Hand off to the ordinary pipeline.** The result is a normal repository with a
+   normal `TaskContract` whose verification checks are the plan's own commands.
+   From that point on, generated code gets exactly the same scrutiny as
+   hand-written code — no special path, no weaker gate.
+
+The scaffold's central promise is falsifiable: its declared verification commands
+must actually pass immediately after it is written, and the test suite runs them.
+Six project kinds are covered; anything else scaffolds as a Python package.
+
 ### Pin the ground truth
 
 ```bash
@@ -422,6 +464,12 @@ exit codes: `2` invalid input, `3` policy refusal, `1` other typed failure,
 | Command | Purpose |
 | --- | --- |
 | `maya init` | Create `$MAYA_HOME`, migrate the database, create a project |
+| `maya genesis start\|list\|show` | Record an idea, derive its requirements and clarifying questions |
+| `maya genesis answer` | Answer a question, or `--assume` a stated default for every open one |
+| `maya genesis spec\|plan` | Store a versioned, hash-addressed specification or implementation plan |
+| `maya genesis scaffold` | Write a declared tree, make the first commit, pin a snapshot (`--strategy EMPTY\|TEMPLATE`) |
+| `maya genesis handoff` | Turn a scaffolded project into a contracted, verifiable task |
+| `maya genesis run` | Do spec → plan → scaffold → handoff in one call |
 | `maya doctor` | Check Python, Git, SQLite/FTS5, paths, policy and model config |
 | `maya project create\|list\|show` | Manage projects |
 | `maya repo add\|list` | Attach local Git repositories |
@@ -501,6 +549,11 @@ These are properties of the current implementation, not TODOs dressed up as
 features. The full feature → code → test truth table is
 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md); these are the headlines.
 
+- **Genesis is a scaffold, not an author.** It produces a specification, a plan
+  and a small tree that builds; the acceptance criteria are derived from your
+  sentence by keyword and clause heuristics, not by understanding the domain.
+  Anything marked `ASSUMED` was not stated by you. The generated project is a
+  starting point for verified tasks, not a finished or secure application.
 - **Static analysis only.** Dynamic dispatch, `getattr`, string-based imports,
   monkeypatching and framework magic are not resolved; such edges are unresolved
   or `LOW` confidence. Impact analysis is a lower bound, not a proof.

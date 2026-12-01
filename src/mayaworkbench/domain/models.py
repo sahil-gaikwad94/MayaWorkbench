@@ -68,9 +68,13 @@ from mayaworkbench.domain.enums import (
     MemoryAuthor,
     MemoryKind,
     MemoryStatus,
+    GenesisDecisionKind,
+    GenesisStatus,
     MetricAggregation,
     MetricDirection,
     MetricsSourceKind,
+    ScaffoldFileOrigin,
+    ScaffoldStrategy,
     ParseCoverage,
     PassageKind,
     PaperStatus,
@@ -1799,6 +1803,215 @@ class EvidenceItem(Record):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class GenesisQuestion(Record):
+    """One clarifying question a genesis stage needs answered.
+
+    A question is either answered by a human or explicitly assumed. ``assumed``
+    records the value the stage proceeded with when no answer arrived, which is
+    what keeps the resulting specification honest about its own gaps.
+    """
+
+    id: str
+    genesis_id: str
+    ordinal: int = Field(ge=1, le=50)
+    question: str = Field(min_length=1, max_length=2000)
+    rationale: str = ""
+    answer: str | None = Field(default=None, max_length=20_000)
+    assumed: bool = False
+    answered_by: str | None = None
+    answered_at: datetime | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+    @model_validator(mode="after")
+    def _answer_shape(self) -> "GenesisQuestion":
+        if self.answered_at is not None and not (self.answer or "").strip():
+            raise ValueError("a question with answered_at must carry a non-empty answer")
+        if self.assumed and self.answered_by is not None:
+            raise ValueError("an assumed answer is not attributed to a human")
+        return self
+
+    @property
+    def resolved(self) -> bool:
+        return bool((self.answer or "").strip()) or self.assumed
+
+
+class GenesisDecision(Record):
+    """A design decision in the specification, with its provenance."""
+
+    id: str
+    genesis_id: str
+    key: str = Field(pattern=r"^[a-z][a-z0-9_.-]{1,80}$")
+    kind: GenesisDecisionKind
+    statement: str = Field(min_length=1, max_length=4000)
+    rationale: str = ""
+    alternatives: list[str] = Field(default_factory=list)
+    #: The question id whose absence produced an ``ASSUMED`` decision.
+    source_question_id: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+    @model_validator(mode="after")
+    def _assumption_needs_provenance(self) -> "GenesisDecision":
+        if self.kind == GenesisDecisionKind.ASSUMED and not self.rationale.strip():
+            raise ValueError(
+                "an ASSUMED decision must record the rationale that made it necessary"
+            )
+        return self
+
+
+class GenesisSpec(Record):
+    """A structured, reviewable specification derived from an idea.
+
+    This is the artefact that makes an idea actionable without pretending the
+    idea was complete. Acceptance criteria are phrased as observable behaviour
+    and are the source of the contract's ``AC<n>`` identifiers later.
+    """
+
+    id: str
+    genesis_id: str
+    version: int = Field(ge=1)
+    title: str = Field(min_length=1, max_length=200)
+    problem: str = Field(min_length=1, max_length=8000)
+    users: list[str] = Field(default_factory=list)
+    user_stories: list[str] = Field(min_length=1, max_length=100)
+    acceptance_criteria: list[str] = Field(min_length=1, max_length=100)
+    non_goals: list[str] = Field(default_factory=list)
+    constraints: list[str] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
+    open_questions: list[str] = Field(default_factory=list)
+    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    artifact_id: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+    @field_validator("acceptance_criteria")
+    @classmethod
+    def _criteria_observable(cls, values: list[str]) -> list[str]:
+        for value in values:
+            if not value.strip():
+                raise ValueError("acceptance criteria must be non-empty")
+        if len(set(values)) != len(values):
+            raise ValueError("acceptance criteria must be unique")
+        return values
+
+
+class GenesisStackChoice(Record):
+    """One technology decision, with whether it was chosen or assumed."""
+
+    key: str = Field(min_length=1, max_length=80)
+    value: str = Field(min_length=1, max_length=200)
+    rationale: str = ""
+    kind: GenesisDecisionKind = GenesisDecisionKind.STATED
+
+
+class GenesisPlan(Record):
+    """An implementation plan derived from a specification.
+
+    The plan names the modules it will create, the ordered milestones, and the
+    verification commands that must pass. It is the last artefact before any
+    file is written, so a user can reject a bad architecture cheaply.
+    """
+
+    id: str
+    genesis_id: str
+    spec_id: str
+    version: int = Field(ge=1)
+    summary: str = Field(min_length=1, max_length=8000)
+    stack: list[GenesisStackChoice] = Field(min_length=1)
+    modules: list[str] = Field(min_length=1, max_length=200)
+    milestones: list[str] = Field(min_length=1, max_length=100)
+    risks: list[str] = Field(default_factory=list)
+    verification_commands: list[list[str]] = Field(default_factory=list)
+    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    artifact_id: str | None = None
+    model_invocation_id: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+    @field_validator("verification_commands")
+    @classmethod
+    def _commands_are_argv(cls, values: list[list[str]]) -> list[list[str]]:
+        for argv in values:
+            if not argv or not all(isinstance(arg, str) and arg.strip() for arg in argv):
+                raise ValueError("a verification command must be a non-empty argv array")
+        return values
+
+
+class GenesisScaffoldFile(Record):
+    """One file written by a scaffold, with its origin and content hash."""
+
+    path: str = Field(min_length=1, max_length=500)
+    origin: ScaffoldFileOrigin
+    bytes_written: int = Field(ge=0)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class GenesisScaffold(Record):
+    """The first commit of a greenfield project, recorded as evidence.
+
+    A scaffold is not "the project"; it is the smallest real tree that can be
+    pinned as a snapshot, indexed, and then handed to a controlled task. Every
+    file it wrote is listed with provenance, so nobody has to guess later which
+    parts came from a template and which from a model.
+    """
+
+    id: str
+    genesis_id: str
+    plan_id: str
+    strategy: ScaffoldStrategy
+    repository_id: str | None = None
+    snapshot_id: str | None = None
+    commit_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
+    root_path: str = ""
+    files: list[GenesisScaffoldFile] = Field(default_factory=list)
+    total_bytes: int = Field(default=0, ge=0)
+    warnings: list[str] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utcnow)
+
+    @model_validator(mode="after")
+    def _pinned_or_empty(self) -> "GenesisScaffold":
+        if self.snapshot_id is not None and self.commit_sha is None:
+            raise ValueError("a scaffold with a snapshot must record the commit it pinned")
+        paths = [item.path for item in self.files]
+        if len(set(paths)) != len(paths):
+            raise ValueError("a scaffold cannot list the same path twice")
+        return self
+
+
+class ProjectGenesis(Record):
+    """The durable idea -> specification -> plan -> scaffold pipeline.
+
+    Ordering is enforced here rather than in the CLI: a scaffold requires a
+    plan, a plan requires a spec, and a spec requires that every blocking
+    question be answered or explicitly assumed. ``status`` is derived from which
+    artefacts exist, so it cannot drift from reality.
+    """
+
+    id: str
+    project_id: str
+    idea: str = Field(min_length=1, max_length=20_000)
+    title: str = Field(min_length=1, max_length=200)
+    slug: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,62}$")
+    status: GenesisStatus = GenesisStatus.DRAFT
+    spec_id: str | None = None
+    plan_id: str | None = None
+    scaffold_id: str | None = None
+    task_id: str | None = None
+    repository_id: str | None = None
+    snapshot_id: str | None = None
+    strategy: ScaffoldStrategy | None = None
+    details: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+    @model_validator(mode="after")
+    def _stage_ordering(self) -> "ProjectGenesis":
+        if self.plan_id is not None and self.spec_id is None:
+            raise ValueError("a genesis plan requires a specification")
+        if self.scaffold_id is not None and self.plan_id is None:
+            raise ValueError("a genesis scaffold requires a plan")
+        if self.task_id is not None and self.scaffold_id is None:
+            raise ValueError("a genesis handoff requires a scaffold")
+        return self
+
+
 class WorkerJob(Record):
     """Durable queue entry for the separate local worker process."""
 
@@ -1901,4 +2114,12 @@ __all__ = [
     "QaStatus",
     "ClaimMappingStatus",
     "ClaimType",
+    "GenesisQuestion",
+    "GenesisDecision",
+    "GenesisSpec",
+    "GenesisStackChoice",
+    "GenesisPlan",
+    "GenesisScaffoldFile",
+    "GenesisScaffold",
+    "ProjectGenesis",
 ]

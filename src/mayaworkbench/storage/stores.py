@@ -19,6 +19,7 @@ from mayaworkbench.domain.enums import (
     ClaimReviewStatus,
     ClaimType,
     DisagreementStatus,
+    GenesisStatus,
     IssueKind,
     IssueSeverity,
     PaperStatus,
@@ -79,6 +80,12 @@ from mayaworkbench.domain.models import (
     EnvironmentSpec,
     WorkspaceSession,
     EvidenceItem,
+    GenesisDecision,
+    GenesisPlan,
+    GenesisQuestion,
+    GenesisScaffold,
+    GenesisSpec,
+    ProjectGenesis,
 )
 from mayaworkbench.errors import ConflictError, DatabaseError, NotFoundError
 from mayaworkbench.ids import short_hash
@@ -3521,6 +3528,218 @@ class EngineeringWorkspaceStore:
         }
 
 
+class GenesisStore:
+    """Persistence for the idea -> spec -> plan -> scaffold pipeline.
+
+    Stage ordering is a domain invariant, not a store rule: the store simply
+    refuses to return a genesis whose linked artefacts are missing, so a
+    half-written pipeline surfaces as a database error instead of a silent
+    "PLANNED" status with no plan behind it.
+    """
+
+    GENESIS_JSON = {"details": ("details_json", {})}
+    SPEC_JSON = {
+        "users": ("users_json", []),
+        "user_stories": ("user_stories_json", []),
+        "acceptance_criteria": ("criteria_json", []),
+        "non_goals": ("non_goals_json", []),
+        "constraints": ("constraints_json", []),
+        "assumptions": ("assumptions_json", []),
+        "open_questions": ("open_questions_json", []),
+    }
+    PLAN_JSON = {
+        "stack": ("stack_json", []),
+        "modules": ("modules_json", []),
+        "milestones": ("milestones_json", []),
+        "risks": ("risks_json", []),
+        "verification_commands": ("commands_json", []),
+    }
+    SCAFFOLD_JSON = {
+        "files": ("files_json", []),
+        "warnings": ("warnings_json", []),
+    }
+    QUESTION_BOOLS = ("assumed",)
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    # ------------------------------------------------------------- genesis
+    def create(self, genesis: ProjectGenesis) -> ProjectGenesis:
+        _insert(self.db, "project_geneses", _model_to_row(genesis, json_fields=self.GENESIS_JSON))
+        return genesis
+
+    def get(self, genesis_id: str) -> ProjectGenesis:
+        row = self.db.fetchone("SELECT * FROM project_geneses WHERE id = ?", (genesis_id,))
+        if row is None:
+            raise NotFoundError(f"Genesis {genesis_id!r} does not exist")
+        return _row_to_model(ProjectGenesis, row, json_fields=self.GENESIS_JSON)
+
+    def find(self, project_id: str, slug: str) -> ProjectGenesis | None:
+        row = self.db.fetchone(
+            "SELECT * FROM project_geneses WHERE project_id = ? AND slug = ?",
+            (project_id, slug),
+        )
+        return (
+            None
+            if row is None
+            else _row_to_model(ProjectGenesis, row, json_fields=self.GENESIS_JSON)
+        )
+
+    def list(
+        self, *, project_id: str, status: GenesisStatus | None = None
+    ) -> list[ProjectGenesis]:
+        sql = "SELECT * FROM project_geneses WHERE project_id = ?"
+        params: list[Any] = [project_id]
+        if status is not None:
+            sql += " AND status = ?"
+            params.append(status.value)
+        sql += " ORDER BY created_at DESC, id"
+        return [
+            _row_to_model(ProjectGenesis, row, json_fields=self.GENESIS_JSON)
+            for row in self.db.fetchall(sql, tuple(params))
+        ]
+
+    def update(self, genesis: ProjectGenesis) -> ProjectGenesis:
+        genesis.updated_at = utcnow()
+        row = _model_to_row(genesis, json_fields=self.GENESIS_JSON)
+        _update_row(self.db, "project_geneses", row)
+        return genesis
+
+    # ------------------------------------------------------------ questions
+    def add_question(self, question: GenesisQuestion) -> GenesisQuestion:
+        _insert(
+            self.db,
+            "genesis_questions",
+            _model_to_row(question, bool_fields=self.QUESTION_BOOLS),
+        )
+        return question
+
+    def questions(self, genesis_id: str) -> list[GenesisQuestion]:
+        rows = self.db.fetchall(
+            "SELECT * FROM genesis_questions WHERE genesis_id = ? ORDER BY ordinal",
+            (genesis_id,),
+        )
+        return [
+            _row_to_model(GenesisQuestion, row, bool_fields=self.QUESTION_BOOLS)
+            for row in rows
+        ]
+
+    def answer_question(
+        self, question: GenesisQuestion, *, answer: str, assumed: bool, answered_by: str
+    ) -> GenesisQuestion:
+        question.answer = answer
+        question.assumed = assumed
+        question.answered_by = None if assumed else answered_by
+        question.answered_at = utcnow()
+        row = _model_to_row(question, bool_fields=self.QUESTION_BOOLS)
+        _update_row(self.db, "genesis_questions", row)
+        return question
+
+    # ------------------------------------------------------------ decisions
+    def add_decision(self, decision: GenesisDecision) -> GenesisDecision:
+        _insert(
+            self.db,
+            "genesis_decisions",
+            _model_to_row(decision, json_fields={"alternatives": ("alternatives_json", [])}),
+        )
+        return decision
+
+    def decisions(self, genesis_id: str) -> list[GenesisDecision]:
+        rows = self.db.fetchall(
+            "SELECT * FROM genesis_decisions WHERE genesis_id = ? ORDER BY created_at, id",
+            (genesis_id,),
+        )
+        return [
+            _row_to_model(
+                GenesisDecision, row, json_fields={"alternatives": ("alternatives_json", [])}
+            )
+            for row in rows
+        ]
+
+    # ----------------------------------------------------------------- spec
+    def add_spec(self, spec: GenesisSpec) -> GenesisSpec:
+        _insert(self.db, "genesis_specs", _model_to_row(spec, json_fields=self.SPEC_JSON))
+        return spec
+
+    def spec(self, spec_id: str) -> GenesisSpec:
+        row = self.db.fetchone("SELECT * FROM genesis_specs WHERE id = ?", (spec_id,))
+        if row is None:
+            raise NotFoundError(f"Genesis spec {spec_id!r} does not exist")
+        return _row_to_model(GenesisSpec, row, json_fields=self.SPEC_JSON)
+
+    def latest_spec(self, genesis_id: str) -> GenesisSpec | None:
+        row = self.db.fetchone(
+            "SELECT * FROM genesis_specs WHERE genesis_id = ? ORDER BY version DESC LIMIT 1",
+            (genesis_id,),
+        )
+        return (
+            None if row is None else _row_to_model(GenesisSpec, row, json_fields=self.SPEC_JSON)
+        )
+
+    def next_spec_version(self, genesis_id: str) -> int:
+        row = self.db.fetchone(
+            "SELECT MAX(version) AS v FROM genesis_specs WHERE genesis_id = ?",
+            (genesis_id,),
+        )
+        return int(row["v"] or 0) + 1
+
+    # ----------------------------------------------------------------- plan
+    def add_plan(self, plan: GenesisPlan) -> GenesisPlan:
+        _insert(self.db, "genesis_plans", _model_to_row(plan, json_fields=self.PLAN_JSON))
+        return plan
+
+    def plan(self, plan_id: str) -> GenesisPlan:
+        row = self.db.fetchone("SELECT * FROM genesis_plans WHERE id = ?", (plan_id,))
+        if row is None:
+            raise NotFoundError(f"Genesis plan {plan_id!r} does not exist")
+        return _row_to_model(GenesisPlan, row, json_fields=self.PLAN_JSON)
+
+    def latest_plan(self, genesis_id: str) -> GenesisPlan | None:
+        row = self.db.fetchone(
+            "SELECT * FROM genesis_plans WHERE genesis_id = ? ORDER BY version DESC LIMIT 1",
+            (genesis_id,),
+        )
+        return (
+            None if row is None else _row_to_model(GenesisPlan, row, json_fields=self.PLAN_JSON)
+        )
+
+    def next_plan_version(self, genesis_id: str) -> int:
+        row = self.db.fetchone(
+            "SELECT MAX(version) AS v FROM genesis_plans WHERE genesis_id = ?",
+            (genesis_id,),
+        )
+        return int(row["v"] or 0) + 1
+
+    # ------------------------------------------------------------- scaffold
+    def add_scaffold(self, scaffold: GenesisScaffold) -> GenesisScaffold:
+        _insert(
+            self.db,
+            "genesis_scaffolds",
+            _model_to_row(scaffold, json_fields=self.SCAFFOLD_JSON),
+        )
+        return scaffold
+
+    def scaffold(self, scaffold_id: str) -> GenesisScaffold:
+        row = self.db.fetchone(
+            "SELECT * FROM genesis_scaffolds WHERE id = ?", (scaffold_id,)
+        )
+        if row is None:
+            raise NotFoundError(f"Genesis scaffold {scaffold_id!r} does not exist")
+        return _row_to_model(GenesisScaffold, row, json_fields=self.SCAFFOLD_JSON)
+
+    def latest_scaffold(self, genesis_id: str) -> GenesisScaffold | None:
+        row = self.db.fetchone(
+            "SELECT * FROM genesis_scaffolds WHERE genesis_id = ? "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
+            (genesis_id,),
+        )
+        return (
+            None
+            if row is None
+            else _row_to_model(GenesisScaffold, row, json_fields=self.SCAFFOLD_JSON)
+        )
+
+
 __all__ = [
     "EngineeringWorkspaceStore",
     "ProjectStore",
@@ -3554,5 +3773,6 @@ __all__ = [
     "VerificationStore",
     "ExperimentStore",
     "MemoryStore",
+    "GenesisStore",
     "like_pattern",
 ]

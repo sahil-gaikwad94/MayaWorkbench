@@ -17,6 +17,7 @@ from mayaworkbench.domain.models import Project, WorkflowEvent
 from mayaworkbench.errors import ConflictError, UsageError
 from mayaworkbench.ids import new_ulid
 from mayaworkbench.experiments.service import ExperimentService
+from mayaworkbench.genesis.service import GenesisService
 from mayaworkbench.indexing.indexer import Indexer
 from mayaworkbench.indexing.impact import ImpactAnalyzer
 from mayaworkbench.indexing.map import RepositoryMapService
@@ -144,6 +145,8 @@ class Services:
     workspace_service: "WorkspaceService"
     skills: SkillsService
     task_service: TaskService
+    genesis_store: "GenesisStore"
+    genesis_service: "GenesisService"
     reproduction_service: "ReproductionService"
 
     @classmethod
@@ -306,6 +309,9 @@ class Services:
             repositories=repositories,
         )
         skills = SkillsService(db)
+        from mayaworkbench.storage.stores import GenesisStore
+
+        genesis_store = GenesisStore(db)
         memory_service = MemoryService(
             store=memory_store,
             events=events,
@@ -412,6 +418,16 @@ class Services:
             claims=claims,
             verification=verification_service,
         )
+        genesis_service = GenesisService(
+            db=db,
+            geneses=genesis_store,
+            events=events,
+            artifacts=artifacts,
+            projects=projects,
+            repository_service=repository_service,
+            indexer=indexer,
+            task_service=task_service,
+        )
         from mayaworkbench.research.reproduction_service import ReproductionService
 
         reproduction_service = ReproductionService(
@@ -486,6 +502,8 @@ class Services:
             workspace_service=workspace_service,
             skills=skills,
             task_service=task_service,
+            genesis_store=genesis_store,
+            genesis_service=genesis_service,
             reproduction_service=reproduction_service,
         )
 

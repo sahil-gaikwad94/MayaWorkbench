@@ -291,6 +291,16 @@ class EventType(StrEnum):
     WORKSPACE_SESSION_OPENED = "WORKSPACE_SESSION_OPENED"
     WORKSPACE_SESSION_CLOSED = "WORKSPACE_SESSION_CLOSED"
     EVIDENCE_ATTACHED = "EVIDENCE_ATTACHED"
+    # WP9 — project genesis (idea -> spec -> plan -> scaffold -> task)
+    GENESIS_CREATED = "GENESIS_CREATED"
+    GENESIS_CLARIFICATION_REQUESTED = "GENESIS_CLARIFICATION_REQUESTED"
+    GENESIS_ANSWERED = "GENESIS_ANSWERED"
+    GENESIS_SPEC_SAVED = "GENESIS_SPEC_SAVED"
+    GENESIS_PLAN_SAVED = "GENESIS_PLAN_SAVED"
+    GENESIS_SCAFFOLDED = "GENESIS_SCAFFOLDED"
+    GENESIS_HANDED_OFF = "GENESIS_HANDED_OFF"
+    GENESIS_BLOCKED = "GENESIS_BLOCKED"
+    GENESIS_FAILED = "GENESIS_FAILED"
 
 
 # ------------------------------------------------------------ task workflow
@@ -412,6 +422,61 @@ class ToolCapability(StrEnum):
     CONNECTOR_READ = "connector.read"
     ADVANCED_TOOL = "tool.advanced"
     SKILL_USE = "skill.use"
+
+
+class GenesisStatus(StrEnum):
+    """Lifecycle of a project genesis: idea -> spec -> plan -> scaffold -> task.
+
+    Every transition is backend-owned. A model may propose content for a stage,
+    but only this vocabulary records what actually happened, and a stage is
+    never marked done without its typed artifact being stored.
+    """
+
+    DRAFT = "DRAFT"
+    NEEDS_CLARIFICATION = "NEEDS_CLARIFICATION"
+    SPECIFIED = "SPECIFIED"
+    PLANNED = "PLANNED"
+    SCAFFOLDED = "SCAFFOLDED"
+    HANDED_OFF = "HANDED_OFF"
+    BLOCKED = "BLOCKED"
+    FAILED = "FAILED"
+
+
+class GenesisDecisionKind(StrEnum):
+    """A recorded design decision and why it was made.
+
+    ``ASSUMED`` is the important one: when the user did not answer a question
+    and the stage had to proceed, the assumption is written down with the
+    evidence that it was unconfirmed, so the spec never presents a guess as a
+    requirement.
+    """
+
+    STATED = "STATED"
+    ASSUMED = "ASSUMED"
+    DEFERRED = "DEFERRED"
+
+
+class ScaffoldStrategy(StrEnum):
+    """How a greenfield workspace's first commit is produced.
+
+    ``EMPTY`` writes only the specification documents and a README. ``TEMPLATE``
+    renders an in-tree, declared file set. ``MODEL`` asks the configured model
+    for files inside a hard path/size budget. There is no fourth strategy and
+    no implicit fallback: a strategy that cannot run blocks rather than silently
+    degrading to a different one.
+    """
+
+    EMPTY = "EMPTY"
+    TEMPLATE = "TEMPLATE"
+    MODEL = "MODEL"
+
+
+class ScaffoldFileOrigin(StrEnum):
+    """Provenance of one scaffolded file, recorded per path."""
+
+    TEMPLATE = "TEMPLATE"
+    MODEL = "MODEL"
+    DOCUMENT = "DOCUMENT"
 
 
 class ExecutionTrust(StrEnum):
@@ -1051,4 +1116,8 @@ __all__ = [
     "MemoryKind",
     "MemoryStatus",
     "MemoryAuthor",
+    "GenesisStatus",
+    "GenesisDecisionKind",
+    "ScaffoldStrategy",
+    "ScaffoldFileOrigin",
 ]
