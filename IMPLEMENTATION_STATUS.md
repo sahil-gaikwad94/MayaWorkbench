@@ -424,7 +424,7 @@ cannot get a weaker verification path.
 | Handoff to an ordinary contracted task whose checks are the plan's commands | `GenesisService.handoff` | `tests/test_genesis.py` | `SHIPPED` |
 | Path/size/containment safety for written files | `genesis/scaffold.py` (`validate_relative_path`, `write_scaffold`) | `tests/test_genesis.py` | `SHIPPED` |
 | CLI surface: `start`, `list`, `show`, `answer`, `spec`, `plan`, `scaffold`, `handoff`, `run` | `cli/genesis_commands.py` | `tests/test_genesis.py` | `SHIPPED` |
-| Model-authored scaffold files (`--strategy MODEL`) | `ScaffoldStrategy.MODEL` + `extra_files` writer path | `tests/test_genesis.py` (rendering and provenance only) | `PARTIAL` — the renderer, provenance and refusal rails exist; no provider is wired to *propose* files yet, and no live-model run is claimed |
+| Model-authored scaffold files (`--strategy MODEL`) | `genesis/model_scaffold.py`: `ModelScaffoldProposer` asks the configured gateway with a closed JSON schema; `parse_proposal` enforces relative paths, reserved documents, duplicates and the scaffold byte/count budget; the service writes the tree, commits, pins and records a `SCAFFOLD_PROPOSAL` manifest artifact | `tests/test_genesis_model.py` (18) | `SHIPPED` — tested against a scripted provider through the real `ModelGateway`; **no live provider call is claimed** (no key here) |
 | Generating a project larger than a scaffold (multi-module implementation, dependency choices, migrations) | — | — | `NOT_STARTED` — this is what the handoff task is for |
 
 Honest bounds: the specification is derived by text heuristics, so its criteria
@@ -432,3 +432,20 @@ describe what the sentence said, not what the domain needs. `ASSUMED` stack
 choices are labelled. A scaffold is the smallest tree that builds and can be
 pinned; it is not a finished or secure application, and nothing here claims
 otherwise.
+
+## 2026-12-01 — model-assisted scaffold strategy
+
+The `MODEL` strategy had honest rails but no producer. It now has one, and the
+boundary is the point: a provider may only supply file **bodies**, inside a path
+set and budget this workbench validates.
+
+| Claim | Actual implementation | Test | Status |
+|---|---|---|---|
+| A configured provider proposes the implementation files | `ModelScaffoldProposer.propose` → `ModelGateway.structured` with `proposal_json_schema()`, purpose `genesis.scaffold`; the invocation is recorded by the existing gateway | `tests/test_genesis_model.py` | `SHIPPED` (scripted provider through the real gateway) |
+| The proposal cannot escape the scaffold | `parse_proposal` runs every path through `validate_relative_path` and refuses absolute paths, traversal, tool directories and duplicates | `tests/test_genesis_model.py` | `SHIPPED` |
+| The provenance documents stay locally rendered | `RESERVED_SCAFFOLD_PATHS` refuses model replacements for `README.md`, `SPEC.md`, `PLAN.md`, `.gitignore` | `tests/test_genesis_model.py` | `SHIPPED` |
+| File count and byte budgets are shared with the template path | `MAX_PROPOSAL_FILES`, `MAX_SCAFFOLD_FILE_BYTES`, `MAX_SCAFFOLD_TOTAL_BYTES`; an over-budget proposal is refused, never truncated | `tests/test_genesis_model.py` | `SHIPPED` |
+| No provider means no spend and a recorded reason | the proposer checks `gateway.status()` first; the service records `GENESIS_BLOCKED` with `blocked_reason` | `tests/test_genesis_model.py`, `tests/test_genesis.py` | `SHIPPED` |
+| Model provenance survives the run | per-file `origin=MODEL` in the scaffold record plus a `SCAFFOLD_PROPOSAL` artifact listing path/bytes/sha256 (bodies are not duplicated) | `tests/test_genesis_model.py` | `SHIPPED` |
+| Model-written files are verified like any other code | the tree is committed, pinned and handed off to the ordinary contract/verification pipeline; nothing claims the files are correct | `tests/test_genesis.py`, `tests/test_genesis_model.py` | `SHIPPED` (unchanged guarantee) |
+| Live provider proposal quality | — | — | `NOT_STARTED` — no provider key in this environment |

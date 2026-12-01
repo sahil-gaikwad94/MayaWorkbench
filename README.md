@@ -150,6 +150,22 @@ The scaffold's central promise is falsifiable: its declared verification command
 must actually pass immediately after it is written, and the test suite runs them.
 Six project kinds are covered; anything else scaffolds as a Python package.
 
+If you have a model provider configured, `--strategy MODEL` asks it for the
+implementation files instead of using the declared template:
+
+```bash
+maya model status                      # is a provider configured and callable?
+maya genesis scaffold <slug> --path ./expenses --strategy MODEL
+```
+
+The provider only proposes file *bodies*. Paths are validated as normalised
+relative paths, `README.md` / `SPEC.md` / `PLAN.md` / `.gitignore` stay locally
+rendered, and the proposal must fit the same file and byte budget as a template.
+An over-budget, unsafe or duplicate path blocks the scaffold with a recorded
+reason and writes nothing; a missing provider blocks before any paid call. The
+model's files are then committed, pinned and verified by the same pipeline as
+hand-written code — being model-authored is not a verification shortcut.
+
 ### Pin the ground truth
 
 ```bash
@@ -467,7 +483,7 @@ exit codes: `2` invalid input, `3` policy refusal, `1` other typed failure,
 | `maya genesis start\|list\|show` | Record an idea, derive its requirements and clarifying questions |
 | `maya genesis answer` | Answer a question, or `--assume` a stated default for every open one |
 | `maya genesis spec\|plan` | Store a versioned, hash-addressed specification or implementation plan |
-| `maya genesis scaffold` | Write a declared tree, make the first commit, pin a snapshot (`--strategy EMPTY\|TEMPLATE`) |
+| `maya genesis scaffold` | Write a declared tree, make the first commit, pin a snapshot (`--strategy EMPTY\|TEMPLATE\|MODEL`) |
 | `maya genesis handoff` | Turn a scaffolded project into a contracted, verifiable task |
 | `maya genesis run` | Do spec → plan → scaffold → handoff in one call |
 | `maya doctor` | Check Python, Git, SQLite/FTS5, paths, policy and model config |

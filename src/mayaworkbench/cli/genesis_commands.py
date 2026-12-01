@@ -109,7 +109,11 @@ def register_genesis_commands(sub: argparse._SubParsersAction) -> None:  # type:
         "--strategy",
         choices=[item.value for item in ScaffoldStrategy],
         default=ScaffoldStrategy.TEMPLATE.value,
-        help="EMPTY writes documents only; TEMPLATE writes a declared tree",
+        help=(
+            "EMPTY writes documents only; TEMPLATE writes a declared tree; "
+            "MODEL asks a configured provider for the implementation files "
+            "(validated against the same path and size budget)"
+        ),
     )
     scaffold.add_argument(
         "--overwrite",
@@ -319,6 +323,16 @@ def cmd_genesis_show(args: argparse.Namespace) -> int:
                 ("commit", (scaffold.commit_sha or "-")[:12]),
             ]
         )
+        model_scaffold = genesis.details.get("model_scaffold") or {}
+        if model_scaffold:
+            console.kv(
+                [
+                    ("model provider", str(model_scaffold.get("provider", "-"))),
+                    ("model", str(model_scaffold.get("model", "-"))),
+                    ("model files", str(model_scaffold.get("files", "-"))),
+                    ("proposal manifest", str(model_scaffold.get("manifest_artifact", "-"))),
+                ]
+            )
         for warning in scaffold.warnings:
             console.warning(warning)
     return 0
@@ -440,6 +454,15 @@ def cmd_genesis_scaffold(args: argparse.Namespace) -> int:
             for item in scaffold.files
         ],
     )
+    model_files = [item for item in scaffold.files if item.origin.value == "MODEL"]
+    if model_files:
+        details = outcome.genesis.details.get("model_scaffold") or {}
+        console.note(
+            f"{len(model_files)} file(s) were proposed by "
+            f"{details.get('provider', 'a model')}/{details.get('model', 'unknown')}. "
+            "They are unverified proposals: the task handoff runs the plan's "
+            "declared checks against them."
+        )
     for warning in scaffold.warnings:
         console.warning(warning)
     if scaffold.snapshot_id is None:

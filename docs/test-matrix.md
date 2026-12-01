@@ -241,3 +241,35 @@ single skip is the Playwright-gated browser smoke test; a skip is never a pass.
 
 Not exercised here: a live model proposing scaffold files (`MODEL` strategy), and
 any container isolation. Neither is claimed.
+
+## 2026-12-01 model-assisted scaffold strategy
+
+New: `tests/test_genesis_model.py` (18 tests). It covers the proposal boundary
+(unsafe, absolute, tool-directory, reserved, duplicate, over-count and
+over-budget refusals; fenced-JSON and `structured` answers), the prompt and
+closed schema, a provider wired through the **real** `ModelGateway` (invocation
+recorded `SUCCEEDED`, and `FAILED` on a typed provider error), fail-closed
+behaviour with no key (no provider request, no invocation row), and the service
+pipeline: `MODEL` scaffolds, commits a real 40-character SHA, pins a snapshot,
+records per-file `MODEL` provenance plus a hash-only `SCAFFOLD_PROPOSAL`
+artifact, and blocks with `blocked_reason` without creating the target directory
+when no proposer exists or the proposal is invalid.
+
+```
+python -m compileall -q src                  # exit 0
+1028 collected, 1027 passed, 1 skipped, 0 failed   (99 top-level test files)
+6 collected, 0 run, 6 skipped                      (tests/integration, gated)
+```
+
+Run in batches, as before: DB-backed files on `TMPDIR=/dev/shm`, and the
+exec-dependent files (`test_container_sessions`, `test_execution_backends`,
+`test_lsp_client`) on `TMPDIR=/tmp`, because this VM's tmpfs is `noexec` while
+its `/tmp` and workspace are 9p and the SQLite guard refuses a shared
+filesystem. Every batch exited 0. The single skip is the Playwright-gated
+browser smoke test; the six integration skips are the opt-in OCI and live-model
+harnesses. A skip is never a pass.
+
+Not exercised here: a **live** provider proposing scaffold files. The tests use
+a scripted provider through the real gateway, so the wire contract, refusal
+path and accounting are verified, but model output quality is not. No spend was
+incurred and no live-model claim is made.

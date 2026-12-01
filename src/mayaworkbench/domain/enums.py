@@ -166,6 +166,8 @@ class ArtifactKind(StrEnum):
     REPRODUCIBILITY_REPORT = "REPRODUCIBILITY_REPORT"
     # WP2 — content-addressed environment provisioning evidence.
     ENVIRONMENT_PROVISIONING_REPORT = "ENVIRONMENT_PROVISIONING_REPORT"
+    # Genesis — the manifest of a model-proposed scaffold (hashes, not bodies).
+    SCAFFOLD_PROPOSAL = "SCAFFOLD_PROPOSAL"
     OTHER = "OTHER"
 
 

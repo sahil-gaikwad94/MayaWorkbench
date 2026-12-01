@@ -61,6 +61,11 @@ from mayaworkbench.domain.models import (
 )
 from mayaworkbench.errors import ConflictError, GenesisError, NotFoundError
 from mayaworkbench.genesis.analysis import IdeaAnalysis, analyze_idea, slugify_title
+from mayaworkbench.genesis.model_scaffold import (
+    ScaffoldProposal,
+    ScaffoldProposalError,
+    ScaffoldProposer,
+)
 from mayaworkbench.genesis.scaffold import (
     ScaffoldError,
     ScaffoldRequest,
@@ -208,6 +213,7 @@ class GenesisService:
         repository_service: Any,
         indexer: Any,
         task_service: Any,
+        scaffold_proposer: ScaffoldProposer | None = None,
     ) -> None:
         self.db = db
         self.geneses = geneses
@@ -217,6 +223,9 @@ class GenesisService:
         self.repository_service = repository_service
         self.indexer = indexer
         self.task_service = task_service
+        # Optional by design: the TEMPLATE strategy needs no provider at all,
+        # and a host with no model configured must still be able to scaffold.
+        self.scaffold_proposer = scaffold_proposer
 
     # ---------------------------------------------------------------- helpers
     def _unique_slug(self, project_id: str, base: str) -> str:
@@ -629,13 +638,17 @@ class GenesisService:
         if str(resolved_target).strip() in _SENSITIVE_TARGETS:
             raise GenesisError(f"Refusing to scaffold into {resolved_target!s}")
 
+        proposal: ScaffoldProposal | None = None
         try:
+            if strategy is ScaffoldStrategy.MODEL:
+                proposal = self._propose(genesis, analysis, spec_md, plan_md)
             files = render_scaffold(
                 ScaffoldRequest(
                     analysis=analysis,
                     strategy=strategy,
                     spec_markdown=spec_md,
                     plan_markdown=plan_md,
+                    extra_files=proposal.files if proposal else (),
                 )
             )
             result = write_scaffold(resolved_target, files, overwrite=overwrite)
@@ -648,7 +661,32 @@ class GenesisService:
                 genesis,
                 payload={"reason": str(exc), "strategy": strategy.value},
             )
-            raise GenesisError(str(exc)) from exc
+            raise GenesisError(str(exc), hint=getattr(exc, "hint", None)) from exc
+
+        # Provenance for a model proposal is a manifest of hashes, never a copy
+        # of the bodies: the bodies already live in the pinned commit.
+        proposal_artifact_id: str | None = None
+        if proposal is not None:
+            manifest = {
+                "provider": proposal.provider,
+                "model": proposal.model,
+                "strategy": strategy.value,
+                "files": [
+                    {
+                        "path": path,
+                        "bytes": len(content.encode("utf-8")),
+                        "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+                    }
+                    for path, content in proposal.files
+                ],
+            }
+            artifact = self.artifacts.put_text(
+                json.dumps(manifest, indent=2, sort_keys=True),
+                kind=ArtifactKind.SCAFFOLD_PROPOSAL,
+                media_type="application/json",
+                created_by="genesis",
+            )
+            proposal_artifact_id = artifact.id
 
         root = result.root
         commit_sha, warnings = self._initial_commit(root)
@@ -682,6 +720,13 @@ class GenesisService:
                 "scaffold_files": len(result.files),
                 "scaffold_bytes": result.total_bytes,
             }
+            if proposal is not None:
+                genesis.details["model_scaffold"] = {
+                    "provider": proposal.provider,
+                    "model": proposal.model,
+                    "files": len(proposal.files),
+                    "manifest_artifact": proposal_artifact_id,
+                }
             self.geneses.update(genesis)
             self._event(
                 EventType.GENESIS_SCAFFOLDED,
@@ -693,6 +738,15 @@ class GenesisService:
                     "files": len(result.files),
                     "bytes": result.total_bytes,
                     "commit": commit_sha,
+                    **(
+                        {
+                            "model_provider": proposal.provider,
+                            "model": proposal.model,
+                            "model_files": len(proposal.files),
+                        }
+                        if proposal
+                        else {}
+                    ),
                 },
             )
 
@@ -735,6 +789,36 @@ class GenesisService:
 
         return ScaffoldOutcome(
             genesis=genesis, scaffold=scaffold, result=result, snapshot=snapshot
+        )
+
+    def _propose(
+        self,
+        genesis: ProjectGenesis,
+        analysis: IdeaAnalysis,
+        spec_md: str,
+        plan_md: str,
+    ) -> ScaffoldProposal:
+        """Obtain a validated proposal, or refuse with a typed reason.
+
+        A missing proposer is a configuration problem, not a bug: the pipeline
+        records it as a blocked genesis so `maya genesis show` explains why the
+        MODEL strategy could not run.
+        """
+
+        if self.scaffold_proposer is None:
+            raise ScaffoldProposalError(
+                "the MODEL scaffold strategy needs a configured model provider, "
+                "and none is wired into this workbench",
+                hint=(
+                    "Run `maya model status`, set a provider and its key, or use "
+                    "--strategy TEMPLATE (the deterministic default)."
+                ),
+            )
+        return self.scaffold_proposer.propose(
+            project_id=genesis.project_id,
+            analysis=analysis,
+            spec_markdown=spec_md,
+            plan_markdown=plan_md,
         )
 
     def _initial_commit(self, root: Path) -> tuple[str, list[str]]:

@@ -87,3 +87,27 @@ Tests execute those commands rather than asserting they exist.
 **Consequence.** Greenfield projects are now indistinguishable from existing ones
 after handoff: same contract, same approvals, same tool gateway, same evidence
 bundles. No new trust boundary was introduced.
+
+### 2026-12-01 — the MODEL scaffold strategy: bodies, never authority
+
+**Decision.** Wire a real provider into `--strategy MODEL` instead of leaving the
+strategy as rails with no producer.
+
+**Boundary.** The provider supplies file *bodies* only. Paths are validated as
+normalised repository-relative paths, the four provenance documents
+(`README.md`, `SPEC.md`, `PLAN.md`, `.gitignore`) are always rendered locally, and
+the proposal must fit the template path's file-count and byte budgets. A
+proposal that breaks any of those is refused whole; it is never truncated or
+silently repaired.
+
+**Why fail before spending.** The proposer reads `gateway.status()` first. A
+machine with no provider key blocks the genesis with a recorded reason and makes
+no call, so a missing key can never become a failed run that looks like a model
+quality problem.
+
+**Why prove the producer, not the label.** The tests drive a scripted provider
+through the real `ModelGateway`, so the closed schema, the invocation accounting
+and the refusal path are exercised. Model output quality is explicitly not
+claimed: no live call is made in this environment. The scaffold records per-file
+`MODEL` origin plus a `SCAFFOLD_PROPOSAL` artifact of path/bytes/sha256, so the
+provenance survives even when the bodies are later edited.

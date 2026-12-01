@@ -17,6 +17,7 @@ from mayaworkbench.domain.models import Project, WorkflowEvent
 from mayaworkbench.errors import ConflictError, UsageError
 from mayaworkbench.ids import new_ulid
 from mayaworkbench.experiments.service import ExperimentService
+from mayaworkbench.genesis.model_scaffold import ModelScaffoldProposer
 from mayaworkbench.genesis.service import GenesisService
 from mayaworkbench.indexing.indexer import Indexer
 from mayaworkbench.indexing.impact import ImpactAnalyzer
@@ -427,6 +428,9 @@ class Services:
             repository_service=repository_service,
             indexer=indexer,
             task_service=task_service,
+            # The proposer is always wired; it fails closed with a typed reason
+            # when no provider is configured, so TEMPLATE never depends on it.
+            scaffold_proposer=ModelScaffoldProposer(gateway),
         )
         from mayaworkbench.research.reproduction_service import ReproductionService
 
