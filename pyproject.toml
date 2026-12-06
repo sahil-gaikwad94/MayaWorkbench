@@ -4,7 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mayaworkbench"
-version = "0.1.0"
+# Single source of truth: `maya --version`, the schema exports and the package
+# metadata all read the same constant. A duplicated literal here once disagreed
+# with src/mayaworkbench/version.py.
+dynamic = ["version"]
 description = "MayaWorkbench: an evidence-first research-engineering workbench for existing AI/ML repositories."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -44,6 +47,9 @@ maya = "mayaworkbench.cli.main:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
+
+[tool.setuptools.dynamic]
+version = { attr = "mayaworkbench.version.MAYA_VERSION" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

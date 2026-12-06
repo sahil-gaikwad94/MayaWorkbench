@@ -273,3 +273,47 @@ Not exercised here: a **live** provider proposing scaffold files. The tests use
 a scripted provider through the real gateway, so the wire contract, refusal
 path and accounting are verified, but model output quality is not. No spend was
 incurred and no live-model claim is made.
+
+## 2026-12-06 end-to-end product pass
+
+Fresh-eyes audit of the whole product, driven through the real CLI on a fresh
+`MAYA_HOME`, plus a source review of genesis analysis, change impact and the
+first-run paths. Five user-visible defects were found and fixed; each has a
+regression test.
+
+```bash
+# DB-backed files: local tmpfs, because this VM's workspace and /tmp are 9p
+# and the SQLite guard refuses a shared filesystem.
+TMPDIR=/dev/shm python -m pytest -q \
+  --ignore=tests/test_execution_backends.py \
+  --ignore=tests/test_lsp_client.py \
+  --ignore=tests/test_container_sessions.py
+# exec-dependent files: this VM's tmpfs is mounted noexec.
+TMPDIR=/tmp python -m pytest -q \
+  tests/test_execution_backends.py tests/test_lsp_client.py tests/test_container_sessions.py
+```
+
+Result (JUnit counts summed):
+
+```
+1040 collected, 1033 passed, 7 skipped, 0 failed, 0 errors
+```
+
+`python -m compileall -q src` exits 0. The seven skips are the opt-in OCI and
+live-model harnesses and the Playwright-gated browser smoke test; a skip is never
+a pass.
+
+| Defect | Cause | Fix | Test |
+|---|---|---|---|
+| The README's first command failed on a fresh install | `genesis start` resolved a project before reading the idea, so a home with no project raised "No project exists yet" | `cli/genesis_commands.py::_project_for_start` creates the owning project only when none exists | `tests/test_genesis.py::test_cli_genesis_start_works_on_a_fresh_home` |
+| A requirement after ", and ..." vanished from the spec | the fragment splitter left the conjunction attached, and "and ..." is not a behaviour verb | `_FRAGMENT_LEAD` strips a leading conjunction before classification; the verb lexicon gained the verbs it was missing (`print`, `compute`, `publish`, ...) | `tests/test_genesis.py::test_a_requirement_after_a_comma_and_conjunction_is_kept` |
+| Generated prose was ungrammatical and titles truncated mid-phrase ("... And Prints A") | every word was title-cased and the title was cut at the character cap; requirements were interpolated verbatim | sentence-cased titles cut at a clause boundary; `verb_phrase`/`user_story` turn "Tracks expenses" into "track expenses" | `tests/test_genesis.py::test_requirements_are_phrased_as_grammatical_english` |
+| `impact analyze --changed src` reported 0 affected files | only exact snapshot-relative file keys matched | a directory prefix expands to the indexed files beneath it, with a note; an exact file stays exact | `tests/test_impact.py` (3 tests) |
+| The package version disagreed with `maya --version` | `pyproject.toml` hardcoded `0.1.0` while `version.py` said `0.5.0` | version is dynamic from `mayaworkbench.version.MAYA_VERSION` | verified with `importlib.metadata` |
+
+Also corrected: a repository-map limitation string read "standard-library AST ;
+every other language...", and `maya task run` now returns the same "run `maya
+task start` first" hint that `status` and `approvals` already gave.
+
+Not exercised here: a live model provider, rootless OCI isolation and hosted
+tenancy. None is claimed.

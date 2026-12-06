@@ -37,6 +37,9 @@ MAX_FEATURES = 12
 MAX_CRITERIA = 40
 MAX_QUESTIONS = 5
 MAX_TITLE_CHARS = 60
+#: A truncated title must keep at least this many characters of subject, so
+#: "a CLI" alone is never accepted as a title.
+MIN_TITLE_BOUNDARY = 20
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _LEAD_IN = re.compile(
@@ -48,6 +51,19 @@ _ARTICLE = re.compile(r"^(?:a|an|the)\s+", re.IGNORECASE)
 _STOP_HEAD = re.compile(r"\b(?:that|which|who|for|with|to|so|in\s+order)\b", re.IGNORECASE)
 _SPLIT = re.compile(r"\s*(?:;|,|\band\b|\bplus\b|\balso\b|\bwith\b)\s*", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.!?]")
+#: Splitting on "," leaves a leading conjunction on the next fragment
+#: ("...stores them locally, and prints a summary"). That conjunction is
+#: punctuation, not a requirement, so it is stripped before the fragment is
+#: classified as behaviour. Without this the last requirement silently vanished.
+_FRAGMENT_LEAD = re.compile(r"^(?:and|then|plus|also|but|or)\b\s*", re.IGNORECASE)
+#: Words that must not end a truncated title: "... And Prints A" is a broken
+#: sentence, not a title.
+_TRAILING_FILLER = frozenset(
+    {
+        "a", "an", "the", "and", "or", "but", "with", "that", "which", "to",
+        "for", "of", "in", "on", "so", "by", "from", "as", "at",
+    }
+)
 
 #: Verbs that describe behaviour rather than a noun phrase, used to decide
 #: whether a fragment reads as a feature or as a restatement of the subject.
@@ -58,6 +74,15 @@ _BEHAVIOUR_VERBS = (
     "retry", "cache", "queue", "schedule", "notify", "export", "import", "search",
     "filter", "sort", "aggregate", "report", "track", "monitor", "convert",
     "generate", "summarise", "summarize", "score", "train", "evaluate", "detect",
+    "print", "display", "publish", "compute", "calculate", "run", "execute",
+    "start", "stop", "restart", "configure", "rename", "move", "copy", "split",
+    "merge", "join", "compare", "rank", "recommend", "visualise", "visualize",
+    "plot", "chart", "email", "post", "refresh", "index", "crawl", "scrape",
+    "translate", "encode", "decode", "compress", "encrypt", "decrypt", "hash",
+    "sign", "verify", "measure", "test", "lint", "format", "preview", "alert",
+    "prompt", "ask", "answer", "respond", "handle", "process", "dispatch",
+    "route", "proxy", "wrap", "deploy", "provision", "install", "migrate",
+    "seed", "backup", "restore", "subscribe", "classify", "predict",
 )
 
 
@@ -218,30 +243,63 @@ def _first_clause(text: str) -> str:
     return head.strip() or text.strip()
 
 
+def _sentence_case(text: str) -> str:
+    """Capitalise a title like a sentence, preserving acronyms and names.
+
+    Title-casing every word produced "CLI That Tracks Expenses, Stores Them
+    Locally", which capitalises ordinary nouns and reads like a headline. A
+    title is a sentence fragment: capitalise its first word, leave acronyms
+    (``CLI``, ``HTTP``) and names (``GitHub``) alone, and lower the rest.
+    """
+
+    words: list[str] = []
+    for index, word in enumerate(text.split()):
+        if word.isupper() and len(word) > 1:
+            words.append(word)
+        elif index == 0:
+            words.append(word[:1].upper() + word[1:])
+        elif any(char.isupper() for char in word[1:]):
+            words.append(word)
+        else:
+            words.append(word.lower())
+    return " ".join(words)
+
+
+def _fit_title(head: str) -> str:
+    """Shorten a title at a clause boundary, never mid-phrase.
+
+    Cutting at the character cap produced titles such as "... And Prints A".
+    Prefer the first clause boundary that still says something (at least
+    ``MIN_TITLE_BOUNDARY`` characters); otherwise trim whole words and drop
+    trailing filler so the title never dangles on "and" or "a".
+    """
+
+    if len(head) <= MAX_TITLE_CHARS:
+        return head
+    boundaries = [
+        index
+        for separator in (", ", "; ", " and ", " plus ", " then ")
+        if (index := head.find(separator, MIN_TITLE_BOUNDARY, MAX_TITLE_CHARS)) != -1
+    ]
+    if boundaries:
+        return head[: min(boundaries)]
+    words = head.split()
+    while len(" ".join(words)) > MAX_TITLE_CHARS and len(words) > 1:
+        words.pop()
+    while len(words) > 1 and words[-1].lower().strip(".,;:") in _TRAILING_FILLER:
+        words.pop()
+    return " ".join(words)
+
+
 def derive_title(idea: str) -> str:
     """A short human title: strip the lead-in verb, keep the subject."""
 
     body = _LEAD_IN.sub("", idea.strip())
     body = _ARTICLE.sub("", body).strip()
-    head = _first_clause(body)
-    head = head.strip(" .,:;-")
+    head = _first_clause(body).strip(" .,:;-")
     if not head:
-        head = idea.strip()[:MAX_TITLE_CHARS]
-    # Title-case the head but keep existing capitalisation of acronyms.
-    words = []
-    for word in head.split():
-        if word.isupper() and len(word) > 1:
-            words.append(word)
-        else:
-            words.append(word[:1].upper() + word[1:])
-    # Never cut mid-word: trim whole words from the end until it fits, then
-    # drop a trailing conjunction so the title does not end in "and".
-    while len(" ".join(words)) > MAX_TITLE_CHARS and len(words) > 1:
-        words.pop()
-    trailing = {"and", "or", "but", "with", "that", "which", "to", "for", "of", "in"}
-    while len(words) > 1 and words[-1].lower().strip(".,;:") in trailing:
-        words.pop()
-    title = " ".join(words).rstrip(" ,;:-")
+        head = idea.strip()
+    title = _sentence_case(_fit_title(head)).rstrip(" ,;:-")
     return title or "Untitled Project"
 
 
@@ -266,7 +324,9 @@ def _split_features(idea: str) -> list[str]:
         tail = body[match.end():].strip()
         if len(tail) >= 8:
             body = tail
-    fragments = [item.strip(" .;:") for item in _SPLIT.split(body)]
+    fragments = [
+        _FRAGMENT_LEAD.sub("", item.strip(" .;:")).strip() for item in _SPLIT.split(body)
+    ]
     cleaned: list[str] = []
     for fragment in fragments:
         fragment = fragment.strip()
@@ -282,6 +342,83 @@ def _split_features(idea: str) -> list[str]:
 def _reads_as_behaviour(fragment: str) -> bool:
     first = fragment.split()[0].lower() if fragment.split() else ""
     return any(first.startswith(verb) for verb in _BEHAVIOUR_VERBS)
+
+
+def lower_first(text: str) -> str:
+    """Lowercase only the first character, keeping acronyms inside the text."""
+
+    return text[:1].lower() + text[1:] if text else text
+
+
+def _verb_base(word: str) -> str:
+    """The base form of a stated verb: "Tracks" -> "track", "Processes" -> "process".
+
+    Requirements are extracted in the third person ("tracks expenses"), so
+    interpolating them into "I want to ..." or "The system can ..." produced
+    "want to tracks" and "can tracks". Only conjugations whose base form is a
+    known behaviour verb are rewritten, so a noun that happens to end in "s"
+    is left alone.
+    """
+
+    lowered = word.lower()
+    if lowered in _BEHAVIOUR_VERBS:
+        return lowered
+    candidates: list[str] = []
+    if lowered.endswith("ies") and len(lowered) > 4:
+        candidates.append(lowered[:-3] + "y")
+    if lowered.endswith("es") and len(lowered) > 3:
+        candidates.append(lowered[:-2])
+    if lowered.endswith("s") and not lowered.endswith("ss") and len(lowered) > 3:
+        candidates.append(lowered[:-1])
+    for candidate in candidates:
+        if candidate in _BEHAVIOUR_VERBS:
+            return candidate
+    return lowered
+
+
+def verb_phrase(text: str) -> str:
+    """A stated requirement as a base-form verb phrase: "Tracks expenses" ->
+    "track expenses"."""
+
+    stripped = text.strip().rstrip(".")
+    if not stripped:
+        return ""
+    first, _, rest = stripped.partition(" ")
+    base = _verb_base(first)
+    return base + ((" " + rest) if rest else "")
+
+
+def user_story(text: str) -> str:
+    """Phrase one stated requirement as a user story that reads as English.
+
+    The previous template interpolated the requirement verbatim, producing
+    "As a user, I want tracks expenses". A requirement extracted as a verb
+    phrase becomes an infinitive; anything else is a noun phrase after "need".
+    """
+
+    stripped = text.strip().rstrip(".")
+    if not stripped:
+        return ""
+    if _reads_as_behaviour(stripped):
+        return (
+            f"As a user, I want to {verb_phrase(stripped)}, "
+            "so the project does what was asked."
+        )
+    return f"As a user, I need {lower_first(stripped)}, so the project does what was asked."
+
+
+def kind_label(kind: ProjectKind) -> str:
+    """The human name used in generated prose, e.g. "CLI" rather than "cli_tool"."""
+
+    return {
+        ProjectKind.WEB_APP: "web",
+        ProjectKind.API_SERVICE: "service",
+        ProjectKind.CLI_TOOL: "CLI",
+        ProjectKind.LIBRARY: "library",
+        ProjectKind.AUTOMATION: "automation",
+        ProjectKind.ML_EXPERIMENT: "machine-learning",
+        ProjectKind.APPLICATION: "general-purpose",
+    }[kind]
 
 
 def _derive_users(idea: str, kind: ProjectKind) -> list[str]:
@@ -566,8 +703,12 @@ def _criteria_for(features: list[Feature], kind: ProjectKind, template: str) -> 
 
     criteria: list[str] = []
     for feature in features:
-        text = feature.text.rstrip(".")
-        criteria.append(f"The system supports: {text}.")
+        if _reads_as_behaviour(feature.text):
+            criteria.append(f"The system can {verb_phrase(feature.text)}.")
+        else:
+            criteria.append(
+                f"The system supports {lower_first(feature.text.rstrip('.'))}."
+            )
     if not criteria:
         criteria.append("The primary workflow described in the idea runs end to end.")
     baseline = [
@@ -624,11 +765,22 @@ def analyze_idea(idea: str) -> IdeaAnalysis:
             f"The idea named more than {MAX_FEATURES} features; only the first {MAX_FEATURES} were kept."
         )
 
-    summary = (
-        f"{title} is a {kind.value.lower().replace('_', ' ')} project. "
-        f"The first version must {', '.join(item.text[0].lower() + item.text[1:] for item in features[:4])}"
-        + ("." if features else ".")
+    label = kind_label(kind)
+    article = "an" if label[:1].lower() in "aeiou" else "a"
+    requirements = "; ".join(
+        verb_phrase(item.text)
+        if _reads_as_behaviour(item.text)
+        else f"support {lower_first(item.text.rstrip('.'))}"
+        for item in features[:4]
     )
+    # Do not say "a CLI ... is a CLI project": the kind sentence is only useful
+    # when the title does not already name the kind.
+    opener = (
+        f"{title}."
+        if label.lower() in title.lower()
+        else f"{title} is {article} {label} project."
+    )
+    summary = f"{opener} It must: {requirements}."
 
     return IdeaAnalysis(
         idea=cleaned,
@@ -669,6 +821,10 @@ __all__ = [
     "clean_text",
     "derive_package_name",
     "derive_title",
+    "kind_label",
+    "lower_first",
+    "user_story",
+    "verb_phrase",
     "resolve_python_executable",
     "slugify_title",
 ]

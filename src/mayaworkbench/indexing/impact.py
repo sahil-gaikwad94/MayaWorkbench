@@ -74,6 +74,35 @@ class ImpactReport(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+def _resolve_changed_path(
+    raw: str, indexed_paths: dict[str, object]
+) -> tuple[list[str], str | None]:
+    """Resolve one user-supplied path to the indexed files it denotes.
+
+    People name what they changed the way they think about it: ``src``,
+    ``./src/`` or ``src/attention.py``. Only the last form is an indexed key, so
+    a directory used to match nothing and the report answered "0 affected
+    files" for a real change. An exact file stays exact; a directory prefix
+    expands to the indexed files beneath it, and the expansion is reported.
+    """
+
+    normalised = raw.strip().replace("\\", "/")
+    while normalised.startswith("./"):
+        normalised = normalised[2:]
+    normalised = normalised.strip("/")
+    if not normalised:
+        return [], None
+    if normalised in indexed_paths:
+        return [normalised], None
+    prefix = normalised + "/"
+    matches = sorted(path for path in indexed_paths if path.startswith(prefix))
+    if matches:
+        return matches, (
+            f"Expanded {raw!r} to {len(matches)} indexed file(s) under {normalised!r}."
+        )
+    return [normalised], None
+
+
 class ImpactAnalyzer:
     """Compute the change-impact closure for a snapshot."""
 
@@ -125,14 +154,25 @@ class ImpactAnalyzer:
                 out |= symbol_dependents.get(symbol_id, set())
             return out
 
-        # Resolve changed paths to file ids.
+        # Resolve changed paths to file ids. A changed *directory* is a normal
+        # thing to name ("I changed src"), so a path prefix expands to the
+        # indexed files beneath it instead of silently matching nothing.
         changed_file_ids: list[str] = []
         unmatched: list[str] = []
+        expansion_notes: list[str] = []
         for path in changed_paths:
-            f = path_to_file.get(path)
-            if f is not None:
-                changed_file_ids.append(f.id)
-            else:
+            resolved, note = _resolve_changed_path(path, path_to_file)
+            if note:
+                expansion_notes.append(note)
+            matched = False
+            for candidate in resolved:
+                f = path_to_file.get(candidate)
+                if f is None:
+                    continue
+                matched = True
+                if f.id not in changed_file_ids:
+                    changed_file_ids.append(f.id)
+            if not matched:
                 unmatched.append(path)
 
         # BFS over the reverse-dependency graph.
@@ -201,6 +241,7 @@ class ImpactAnalyzer:
             "Confidence is the minimum edge confidence along the dependency path.",
             f"Traversal bounded at depth {max_depth}.",
         ]
+        notes.extend(expansion_notes)
         if not changed_file_ids:
             notes.append(
                 "No changed path matched an indexed file; the result is empty. "

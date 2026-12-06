@@ -27,7 +27,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from mayaworkbench.domain.enums import ScaffoldFileOrigin, ScaffoldStrategy
-from mayaworkbench.genesis.analysis import IdeaAnalysis, derive_package_name
+from mayaworkbench.genesis.analysis import (
+    IdeaAnalysis,
+    derive_package_name,
+    user_story,
+)
 
 #: A scaffold is small by design; anything larger is a different strategy.
 MAX_SCAFFOLD_FILES = 60
@@ -149,7 +153,7 @@ verification checks, so the claim "it works" is backed by an executed command.
 def _spec_markdown(analysis: IdeaAnalysis) -> str:
     users = "\n".join(f"- {item}" for item in analysis.users)
     stories = "\n".join(
-        f"{index}. As a user, I want {item.text[0].lower() + item.text[1:]}, so the project does what was asked."
+        f"{index}. {user_story(item.text)}"
         for index, item in enumerate(analysis.features, start=1)
     )
     criteria = "\n".join(

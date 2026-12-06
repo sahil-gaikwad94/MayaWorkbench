@@ -631,6 +631,13 @@ def cmd_task_run(args: argparse.Namespace) -> int:
 
         run = _resolve_run(svc, args.task_id)
         set_role_plan_enabled(svc.runs, run.id, enabled=True)
+    # `status` and `approvals` explain how to create the missing run; `run` used
+    # to fail with a bare service error, so it now gives the same hint.
+    if svc.task_service.latest_run_for_task(args.task_id) is None:
+        raise UsageError(
+            f"Task {args.task_id} has no run",
+            hint="Run `maya task start` first.",
+        )
     result = svc.task_service.run_task(
         args.task_id, detached=args.detach, timeout_seconds=args.timeout
     )

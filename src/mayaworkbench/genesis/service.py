@@ -60,7 +60,12 @@ from mayaworkbench.domain.models import (
     WorkflowEvent,
 )
 from mayaworkbench.errors import ConflictError, GenesisError, NotFoundError
-from mayaworkbench.genesis.analysis import IdeaAnalysis, analyze_idea, slugify_title
+from mayaworkbench.genesis.analysis import (
+    IdeaAnalysis,
+    analyze_idea,
+    slugify_title,
+    user_story,
+)
 from mayaworkbench.genesis.model_scaffold import (
     ScaffoldProposal,
     ScaffoldProposalError,
@@ -486,10 +491,7 @@ class GenesisService:
             for item in questions
             if item.assumed
         ]
-        stories = [
-            f"As a user, I want {item.text[0].lower() + item.text[1:]}, so the project does what was asked."
-            for item in analysis.features
-        ]
+        stories = [user_story(item.text) for item in analysis.features]
         payload = {
             "title": genesis.title,
             "problem": analysis.summary,

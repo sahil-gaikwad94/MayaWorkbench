@@ -55,6 +55,10 @@ current code; each code claim cites the commit or date it was true.
   defects found and fixed at the evidence, API, storage, execution and merge
   boundaries, with the full-suite count (971 collected, 964 passed, 7 skipped,
   0 failed) and the environment split used to obtain it.
+- [2026-12-06 end-to-end product pass](../test-matrix.md#2026-12-06-end-to-end-product-pass) —
+  fresh-install genesis, generated-spec prose, directory change-impact and the
+  single-sourced package version, found by driving the real CLI (1040 collected,
+  1033 passed, 7 skipped, 0 failed).
 
 ### 2026-12-01 — greenfield genesis, as a bridge rather than a second pipeline
 

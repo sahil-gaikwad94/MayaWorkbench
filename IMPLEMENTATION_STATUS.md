@@ -449,3 +449,30 @@ set and budget this workbench validates.
 | Model provenance survives the run | per-file `origin=MODEL` in the scaffold record plus a `SCAFFOLD_PROPOSAL` artifact listing path/bytes/sha256 (bodies are not duplicated) | `tests/test_genesis_model.py` | `SHIPPED` |
 | Model-written files are verified like any other code | the tree is committed, pinned and handed off to the ordinary contract/verification pipeline; nothing claims the files are correct | `tests/test_genesis.py`, `tests/test_genesis_model.py` | `SHIPPED` (unchanged guarantee) |
 | Live provider proposal quality | — | — | `NOT_STARTED` — no provider key in this environment |
+
+## 2026-12-06 — end-to-end product pass
+
+The product was driven through the real CLI on a fresh `MAYA_HOME` (idea ->
+spec -> plan -> scaffold -> pinned snapshot -> contracted task -> repository
+index -> search -> ask -> impact), with the whole deterministic suite green.
+This pass fixed five user-visible defects; none of them was a missing feature,
+and no status above was promoted by it.
+
+| Defect found by using the product | Cause | Fix | Test | Status |
+|---|---|---|---|---|
+| `maya genesis start "<idea>"` — the first command in the README — failed on a fresh install with `No project exists yet` | the CLI resolved a project before reading the idea, and genesis is the command that starts a project | `_project_for_start` selects the existing project or creates one only when the home has none | `tests/test_genesis.py::test_cli_genesis_start_works_on_a_fresh_home` | `SHIPPED` |
+| A requirement after ", and ..." was missing from the specification and its criteria | the fragment splitter left the conjunction on the fragment and `and ...` is not a behaviour verb; several ordinary verbs (`print`, `compute`, `publish`, ...) were absent from the lexicon | leading conjunctions are stripped before classification; the lexicon was extended | `tests/test_genesis.py::test_a_requirement_after_a_comma_and_conjunction_is_kept` | `SHIPPED` |
+| Generated titles ended mid-phrase (`... And Prints A`) and prose read "must tracks expenses" / "I want tracks expenses" / "a cli tool project" | every word was title-cased and the title was cut at a character cap; requirements were interpolated verbatim | sentence-cased titles cut at a clause boundary; `verb_phrase` and `user_story` derive base-form verbs; kind labels are human (`CLI`, `HTTP API` is not claimed) | `tests/test_genesis.py::test_requirements_are_phrased_as_grammatical_english` | `SHIPPED` |
+| `maya impact analyze --changed src` answered `Affected files: 0` for a real change | only exact snapshot-relative file keys matched, so a directory matched nothing | a path prefix expands to the indexed files beneath it and the expansion is reported; an exact file stays exact | `tests/test_impact.py` (3 tests) | `SHIPPED` |
+| `maya --version` reported `0.5.0` while the installed package metadata said `0.1.0` | the version was hardcoded twice | `pyproject.toml` reads the version dynamically from `mayaworkbench.version.MAYA_VERSION` | verified with `importlib.metadata`; `maya --version` prints 0.5.0 | `SHIPPED` |
+
+Also corrected: the repository-map limitation string read "standard-library AST ;
+every other language is lexical-only", and `maya task run` now returns the same
+"run `maya task start` first" hint that `status` and `approvals` already gave.
+
+Verification on this VM: `compileall` exit 0; **1040 collected, 1033 passed, 7
+skipped, 0 failed, 0 errors** (JUnit counts summed over the two-batch split the
+host forces: DB-backed files on `TMPDIR=/dev/shm`, exec-dependent files on
+`TMPDIR=/tmp`). The seven skips remain the opt-in OCI and live-model harnesses
+and the Playwright smoke test. No container-isolation, live-provider or hosted
+claim is licensed by this run.

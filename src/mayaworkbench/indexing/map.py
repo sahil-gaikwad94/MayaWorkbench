@@ -220,21 +220,20 @@ class RepositoryMapService:
                 and file.language not in ("unknown",)
             }
         )
-        limitations = [
-            "Python is parsed with the standard-library AST "
-            + (
-                f"; concrete syntax trees from Tree-sitter are used for {', '.join(cst_languages)} "
+        limitation_parts = ["Python is parsed with the standard-library AST"]
+        if cst_languages:
+            limitation_parts.append(
+                f"concrete syntax trees from Tree-sitter are used for {', '.join(cst_languages)} "
                 "with HIGH-confidence AST_SYMBOL provenance"
-                if cst_languages
-                else ""
             )
-            + (
-                f"; {', '.join(heuristic_languages)} use bounded heuristic declaration "
+        if heuristic_languages:
+            limitation_parts.append(
+                f"{', '.join(heuristic_languages)} use bounded heuristic declaration "
                 "discovery with LOW-confidence symbols and HEURISTIC relation provenance"
-                if heuristic_languages
-                else ""
             )
-            + "; every other language is lexical-only.",
+        limitation_parts.append("every other language is lexical-only")
+        limitations = [
+            "; ".join(limitation_parts) + ".",
             "Static call graphs are incomplete in a dynamic language; unresolved edges are "
             "reported with LOW confidence rather than omitted.",
         ]

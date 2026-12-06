@@ -10,9 +10,11 @@ Non-Python languages are now parsed by an optional Tree-sitter adapter (real CST
 HIGH confidence) with a deterministic regex fallback. Syntax trees still cannot
 resolve definitions/references across files or provide diagnostics. The audit's
 FIX-06 calls for an optional LSP client adapter using stdio JSON-RPC to
-`pyright-langserver`, `typescript-language-server`, `rust-analyzer` and `gopls`
-for on-demand `go-to-definition`, `find-references` and `hover`. This is the last
-concrete code-intelligence upgrade not yet implemented.
+`pyright-langserver`, `typescript-language-server`, `rust-analyzer` and `gopls` for on-demand `go-to-definition`, `find-references` and `hover`. It is
+implemented in `indexing/lsp_client.py` and exercised by
+`tests/test_lsp_client.py`; see the SHIPPED rows in `IMPLEMENTATION_STATUS.md`.
+It is opt-in and fail-closed: without an enabled allowlisted server the query
+reports `unsupported` rather than inventing edges.
 
 ## Product outcome
 

@@ -47,6 +47,23 @@ def test_unmatched_path_yields_empty_and_note(indexed):
     assert any("not found" in n.lower() or "empty" in n.lower() for n in report.notes)
 
 
+def test_changed_directory_expands_to_the_files_beneath_it(indexed):
+    """"I changed src" is a normal way to name a change; it must not be empty."""
+    report = indexed.services.impact.analyze(indexed.snapshot.id, ["tests"])
+    assert "tests/test_attention.py" in {item.path for item in report.affected_files}
+    assert any("expanded" in note.lower() for note in report.notes)
+
+
+def test_dot_slash_and_trailing_slash_paths_resolve(indexed):
+    report = indexed.services.impact.analyze(indexed.snapshot.id, ["./tests/"])
+    assert "tests/test_attention.py" in {item.path for item in report.affected_files}
+
+
+def test_exact_file_path_is_not_expanded(indexed):
+    report = indexed.services.impact.analyze(indexed.snapshot.id, ["attention.py"])
+    assert not any("expanded" in note.lower() for note in report.notes)
+
+
 def test_max_depth_bounds_traversal(indexed):
     report = indexed.services.impact.analyze(
         indexed.snapshot.id, ["attention.py"], max_depth=0

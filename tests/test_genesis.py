@@ -36,6 +36,7 @@ from mayaworkbench.genesis.analysis import (
     derive_package_name,
     derive_title,
     slugify_title,
+    user_story,
 )
 from mayaworkbench.genesis.scaffold import (
     ScaffoldError,
@@ -409,7 +410,37 @@ def test_resolve_refuses_an_unknown_reference(services, project):
         services.genesis_service.resolve(project, "does-not-exist")
 
 
+def test_a_requirement_after_a_comma_and_conjunction_is_kept():
+    """"..., and prints a monthly summary" is a requirement, not punctuation."""
+    analysis = analyze_idea(
+        "a CLI that tracks expenses, stores them locally, and prints a monthly summary"
+    )
+    texts = [item.text.lower() for item in analysis.features]
+    assert any("prints a monthly summary" in text for text in texts), texts
+
+
+def test_requirements_are_phrased_as_grammatical_english():
+    analysis = analyze_idea("a CLI that tracks expenses and stores them locally")
+    stories = [user_story(item.text) for item in analysis.features]
+    # The old template produced "As a user, I want tracks expenses".
+    assert all("want to " in story for story in stories), stories
+    assert not any("want to tracks" in story for story in stories), stories
+    assert any("can track expenses" in item for item in analysis.criteria)
+    assert "must: track expenses" in analysis.summary
+
+
 # -------------------------------------------------------------------------- CLI
+def test_cli_genesis_start_works_on_a_fresh_home(home, capsys):
+    """The first documented command must not need `maya init` first."""
+
+    idea = "a CLI that renames photos by date"
+    assert main(["--home", str(home), "genesis", "start", idea]) == 0
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err
+    assert "No project exists yet" not in combined
+    assert "Recorded idea as genesis" in captured.out
+
+
 def test_cli_end_to_end(services, project, home, tmp_path, capsys):
     env_home = str(home)
     idea = "a CLI that tracks expenses and prints a summary"

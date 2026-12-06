@@ -42,6 +42,30 @@ def _read_idea(args: argparse.Namespace) -> str:
     )
 
 
+def _project_for_start(args: argparse.Namespace, svc, idea: str):  # type: ignore[no-untyped-def]
+    """The project this genesis belongs to, created when the home has none.
+
+    ``maya genesis start`` is documented as the way to start a project from an
+    idea, so it must work on a fresh install that has no project yet. Although
+    every other command needs an existing project, requiring ``maya init``
+    first made the first documented command fail with "No project exists yet".
+    An existing project is still selected exactly as ``--project`` would; a
+    new one is created only when none exists.
+    """
+
+    if getattr(args, "project", None):
+        return svc.resolve_project(args.project)
+    if svc.projects.list():
+        return svc.resolve_project(None)
+    from mayaworkbench.genesis.analysis import derive_title
+
+    project = svc.create_project(
+        derive_title(idea), "Created from an idea by project genesis"
+    )
+    args.console.print(f"Created project {project.slug} for this idea.")
+    return project
+
+
 def register_genesis_commands(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
     genesis = sub.add_parser(
         "genesis",
@@ -159,8 +183,8 @@ def register_genesis_commands(sub: argparse._SubParsersAction) -> None:  # type:
 def cmd_genesis_start(args: argparse.Namespace) -> int:
     console = args.console
     svc = _services(args)
-    project = svc.resolve_project(args.project)
     idea = _read_idea(args)
+    project = _project_for_start(args, svc, idea)
     outcome = svc.genesis_service.start(
         project, idea, title=args.title, slug=args.slug
     )

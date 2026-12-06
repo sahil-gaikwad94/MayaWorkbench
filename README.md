@@ -12,7 +12,7 @@ allowed to claim.
 
 <p>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white">
-  <img alt="964 tests passing" src="https://img.shields.io/badge/tests-964%20passed-brightgreen">
+  <img alt="1033 tests passing" src="https://img.shields.io/badge/tests-1033%20passed-brightgreen">
   <img alt="One runtime dependency" src="https://img.shields.io/badge/runtime%20deps-1%20%C2%B7%20pydantic-blue">
   <img alt="Alpha" src="https://img.shields.io/badge/status-alpha-orange">
   <img alt="Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-lightgrey">
@@ -686,13 +686,13 @@ failed reindex leaves the previous index intact, invalid citations withhold the
 answer, `LOCAL_ONLY` refuses remote model calls, and a failed check cannot be
 talked into a pass.
 
-**Latest recorded full suite (2026-11-30):** 971 collected, 964 passed, 7 skipped,
-0 failed, 0 errors. The seven skips are three opt-in OCI probes
+**Latest recorded full suite (2026-12-06):** 1040 collected, 1033 passed, 7
+skipped, 0 failed, 0 errors. The seven skips are three opt-in OCI probes
 (`MAYA_OCI_LIVE` unset), three opt-in live-model probes (`MAYA_LIVE_MODEL` unset)
 and one Playwright-gated browser smoke test. A skip never counts as a pass. The
-suite was run in batches on a memory-constrained host, and the
-environment-specific split is documented in
-[the test matrix](docs/test-matrix.md#full-suite-result-after-the-second-audit-pass-2026-11-30).
+suite was run in two batches on a host whose `/tmp` is 9p and whose `/dev/shm` is
+`noexec`; that split is documented in
+[the test matrix](docs/test-matrix.md#2026-12-06-end-to-end-product-pass).
 
 ## License
 
