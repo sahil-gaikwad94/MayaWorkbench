@@ -136,6 +136,13 @@ def _passing_evidence(mount_policy: str) -> ContainerEvidence:
         host_canary_read="absent",
         root_filesystem="denied:OSError",
         cleanup="passed",
+        # WP1 canaries: the read-only /src mount, the writable /work overlay and
+        # the host HOME/socket probes are part of a passing probe record.
+        source_write="denied:OSError",
+        work_write="writable",
+        home_canary_read="absent",
+        ssh_socket="absent",
+        docker_socket="absent",
     )
 
 

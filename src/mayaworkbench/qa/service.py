@@ -139,7 +139,14 @@ class AskService:
         snapshot = self.snapshots.get(snapshot_id)
         repository = self.repositories.get(snapshot.repository_id)
         project = self.projects.get(repository.project_id)
-        budget = token_budget or self.settings.retrieval.default_token_budget
+        # An explicit budget must be honoured, including 0: falling back to the
+        # default on a falsy value silently ignored `--budget 0` instead of
+        # refusing it, while `--budget 1` was correctly rejected.
+        budget = (
+            token_budget
+            if token_budget is not None
+            else self.settings.retrieval.default_token_budget
+        )
 
         bundle = self.retrieval.retrieve(
             snapshot.id,

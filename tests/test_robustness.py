@@ -156,7 +156,9 @@ def test_write_file_preserves_crlf_and_a_utf8_bom(services, indexed, tmp_path):
     target = workspace / "src" / "crlf.py"
     target.write_bytes(b"\xef\xbb\xbfa = 1\r\nb = 2\r\n")
     result = gateway.invoke(
-        "write_file", {"path": "src/crlf.py", "content": "a = 10\nb = 2\n", "overwrite": True}
+        "write_file",
+        {"path": "src/crlf.py", "content": "a = 10\nb = 2\n", "overwrite": True},
+        caller_key="write-crlf",
     )
     assert result.status == ToolCallStatus.SUCCEEDED
     assert result.data["eol"] == "crlf"

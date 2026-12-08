@@ -1,5 +1,11 @@
 # Implementation gap analysis
 
+> **Historical document (Phase 0–6).** The current capability truth is the
+> 2026-12-08 section of [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md)
+> and `maya runner matrix`; the next-stage roadmap is
+> `MayaWorkbench_Next_Stage_Product_and_Implementation_Roadmap.md`. Rows below
+> describe the Phase 0–6 deliverable state and are not current claims.
+
 This document compares the master specification's Phase 0–6 deliverables with
 what is actually implemented, and states what is deliberately absent.
 "Implemented" means: exercised by the test suite or the recorded CLI run, with

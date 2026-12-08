@@ -177,7 +177,11 @@ class RetrievalService:
         use_semantic: bool = False,
         use_ppr: bool = False,
     ) -> RetrievalBundle:
-        budget = budget or self.settings.default_token_budget
+        # `0` is a real (invalid) budget, not "unspecified": a truthiness test
+        # here silently substituted the default instead of refusing it.
+        budget = (
+            budget if budget is not None else self.settings.default_token_budget
+        )
         if budget < MIN_TOKEN_BUDGET:
             raise UsageError(
                 f"Context budget must be at least {MIN_TOKEN_BUDGET} tokens",

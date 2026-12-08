@@ -21,7 +21,7 @@ from pydantic import ValidationError
 from mayaworkbench.cli.model_commands import register_model_commands
 from mayaworkbench.cli.output import Console
 from mayaworkbench.config import Settings
-from mayaworkbench.errors import ModelError, PolicyError
+from mayaworkbench.errors import ModelError, PolicyError, UsageError
 from mayaworkbench.models.anthropic_adapter import AnthropicProvider
 from mayaworkbench.models.base import (
     ChatMessage,
@@ -1121,6 +1121,39 @@ def test_gemini_stream_request_uses_sse_and_assembles(monkeypatch) -> None:
     assert response.usage.completion_tokens == 2
     assert ":streamGenerateContent" in calls[0].full_url
     assert "alt=sse" in calls[0].full_url
+
+
+def test_model_list_shows_the_provider_family_not_its_name(tmp_path: Path) -> None:
+    """The provider column must name the family, not repeat the spec name.
+
+    ProviderSpec has no ``provider`` attribute, so a stale hasattr fallback
+    printed the provider name ("primary") twice and never showed the family.
+    """
+
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command")
+    register_model_commands(sub)
+    parsed = parser.parse_args(["model", "list"])
+    stream = io.StringIO()
+    parsed.console = Console(json_mode=False, color=False, width=200, stream=stream)
+    parsed.home = str(tmp_path / "provider-table-home")
+    assert parsed.func(parsed) == 0
+    row = next(
+        line for line in stream.getvalue().splitlines() if line.startswith("primary")
+    )
+    assert "openai_compatible" in row
+    assert not row.startswith("primary  primary")
+
+
+def test_route_explain_refuses_a_zero_token_budget(tmp_path: Path, monkeypatch) -> None:
+    """--token-budget 0 was silently replaced by the default budget."""
+
+    with pytest.raises(UsageError):
+        _cli(
+            ["model", "route", "explain", "--token-budget", "0"],
+            tmp_path,
+            monkeypatch,
+        )
 
 
 def test_cli_manifest_reports_capability_values_not_placeholders(tmp_path: Path, monkeypatch) -> None:

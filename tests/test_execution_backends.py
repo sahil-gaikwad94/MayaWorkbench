@@ -120,6 +120,13 @@ def test_live_probe_marks_every_mandatory_limit_enforced(oci_env):
     assert evidence.source_secret_read == "absent"
     assert evidence.host_canary_read == "absent"
     assert evidence.root_filesystem.startswith("denied")
+    assert evidence.source_write.startswith("denied")
+    assert evidence.work_write == "writable"
+    assert evidence.home_canary_read == "absent"
+    assert evidence.ssh_socket == "absent"
+    assert evidence.docker_socket == "absent"
+    assert evidence.active["resource_contract_sha256"]
+    assert evidence.active["sanitize_policy_sha256"]
     assert evidence.cleanup == "passed"
     for name in ("process_count", "memory", "cpu_quota", "cpu_time"):
         item = evidence.limits[name]
@@ -189,7 +196,7 @@ def test_sanitized_snapshot_is_immutable(oci_env):
 
 
 # ------------------------------------------------------------- OCI invocation
-def test_oci_argv_mounts_only_the_sanitized_overlay(oci_env):
+def test_oci_argv_mounts_only_sanitized_trees(oci_env):
     oci_env.verify_capabilities()
     runtime = oci_env.provision()
     argv = oci_env._oci_argv(runtime, ["python", "-c", "print('x')"], timeout=30)
@@ -210,11 +217,15 @@ def test_oci_argv_mounts_only_the_sanitized_overlay(oci_env):
     assert "nofile=64:64" in ulimits
 
     mounts = [argv[i + 1] for i, item in enumerate(argv) if item == "--mount"]
-    assert mounts == [f"type=bind,src={runtime.overlay},dst=/work"]
+    # WP1 step 5: an immutable sanitized reference at /src and a writable
+    # candidate at /work. Neither is the user's worktree.
+    assert mounts == [
+        f"type=bind,src={runtime.snapshot},dst=/src,ro",
+        f"type=bind,src={runtime.overlay},dst=/work",
+    ]
     joined = " ".join(argv)
     # The user's worktree is never a mount, and no host secret path is passed.
     assert str(oci_env.workspace) not in joined
-    assert "dst=/src" not in joined
     assert "/var/run/docker.sock" not in joined
     assert ".ssh" not in joined
     assert "sk-secret-should-never-leak" not in joined
@@ -255,6 +266,65 @@ def test_backend_runner_adapter_provisions_lazily_and_runs_scripts(oci_env):
     scripted = runner.run_script("print('invariant')", timeout_seconds=10)
     assert scripted.exit_code == 0
     runner.stop(reason="test complete")
+
+
+def test_a_writable_source_mount_is_not_reported_as_isolated(oci_env):
+    """A runtime that mounts /src writable fails the mandatory checks."""
+    (oci_env.run_home.parent / "lie-readonly").write_text("1", encoding="utf-8")
+    evidence = oci_env.verify_capabilities()
+    assert evidence.source_write == "writable"
+    assert evidence.work_write.startswith("denied")
+    assert evidence.available is False
+    assert any("source mount" in item for item in evidence.mandatory_failures)
+    with pytest.raises(RuntimeUnavailable):
+        oci_env.provision()
+
+
+def test_a_reachable_home_or_socket_canary_fails_the_probe(oci_env):
+    (oci_env.run_home.parent / "lie-home").write_text("1", encoding="utf-8")
+    evidence = oci_env.verify_capabilities()
+    assert evidence.home_canary_read == "HOST-CANARY"
+    assert evidence.ssh_socket == "present"
+    assert evidence.available is False
+    assert any("HOME canary" in item for item in evidence.mandatory_failures)
+    assert any("SSH agent" in item for item in evidence.mandatory_failures)
+
+
+def test_a_crashed_runtime_journal_is_reconciled_and_stop_is_idempotent(oci_env):
+    """A worker killed after provision leaves a journal entry, not a leak."""
+    from mayaworkbench.workspace.recovery import RuntimeJournal, reconcile
+
+    oci_env.verify_capabilities()
+    runtime = oci_env.provision()
+    journal = RuntimeJournal(oci_env.run_home / "containers")
+    entries, unreadable = journal.entries()
+    assert not unreadable
+    assert [entry.runtime_id for entry in entries] == [runtime.id]
+    assert entries[0].container_name == runtime.container_name
+
+    removed: list[Path] = []
+
+    def remove_tree(path: Path) -> None:
+        removed.append(path)
+        # A frozen /src is 0555/0444; the canonical remover restores write bits
+        # before unlinking, which is exactly why reconciliation takes it as a
+        # callback instead of calling rmtree itself.
+        from mayaworkbench.workspace.sanitize import remove_tree as canonical_remove
+
+        canonical_remove(path)
+
+    report = reconcile(
+        journal.root,
+        stop_container=lambda entry: entry.container_name == runtime.container_name,
+        remove_tree=remove_tree,
+    )
+    assert report.ok is True and report.recovered == 1
+    assert not runtime.overlay.exists() and not (runtime.snapshot or Path("/absent")).exists()
+    assert journal.entries()[0] == []
+
+    # A repeated stop after the crash cleanup must not fail or recreate state.
+    oci_env.stop(runtime, reason="already reconciled")
+    assert journal.entries()[0] == []
 
 
 def test_trusted_local_backend_is_labelled_not_a_sandbox(tmp_path):

@@ -166,6 +166,12 @@ def test_rootless_task_provisions_one_shared_overlay(
             host_canary_read="absent",
             root_filesystem="denied:OSError",
             cleanup="passed",
+            # WP1 canaries are part of a passing probe record even in a fake.
+            source_write="denied:OSError",
+            work_write="writable",
+            home_canary_read="absent",
+            ssh_socket="absent",
+            docker_socket="absent",
         ),
     )
 

@@ -141,8 +141,14 @@ def test_session_container_uses_the_task_hardening_flags(container):
     assert any(item.startswith("fsize=") for item in ulimits)
     assert any(item.startswith("nofile=") for item in ulimits)
     mounts = [detach[i + 1] for i, item in enumerate(detach) if item == "--mount"]
-    assert mounts == [f"type=bind,src={runtime.overlay},dst=/work"]
-    assert "/src" not in " ".join(detach)
+    # Same two sanitized mounts as a task container: /src read-only, /work rw.
+    assert mounts == [
+        f"type=bind,src={runtime.snapshot},dst=/src,ro",
+        f"type=bind,src={runtime.overlay},dst=/work",
+    ]
+    # No host path besides the two sanitized task trees is mounted.
+    joined = " ".join(detach)
+    assert str(runtime.source) not in joined
 
 
 def test_termination_targets_one_session_and_leaves_no_apparatus_in_the_diff(container):

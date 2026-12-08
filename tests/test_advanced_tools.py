@@ -14,7 +14,9 @@ from .test_tool_gateway_runner import build_gateway
 def test_api_request_is_host_allowlisted(services, indexed, tmp_path):
     gateway, *_ = build_gateway(services, indexed, tmp_path)
     result = gateway.invoke(
-        "api_request", {"url": "https://evil.example.com/x", "method": "GET"}
+        "api_request",
+        {"url": "https://evil.example.com/x", "method": "GET"},
+        caller_key="api-1",
     )
     assert result.status == ToolCallStatus.BLOCKED
     assert "allowlist" in result.summary
@@ -38,7 +40,9 @@ def test_api_request_works_with_injected_http_and_provenance(services, indexed, 
     socket.getaddrinfo = lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
     try:
         result = gateway.invoke(
-            "api_request", {"url": "https://api.example.com/v1/items", "method": "GET"}
+            "api_request",
+            {"url": "https://api.example.com/v1/items", "method": "GET"},
+            caller_key="api-2",
         )
     finally:
         socket.getaddrinfo = original
@@ -55,7 +59,9 @@ def test_api_request_blocks_private_address_and_missing_executor(services, index
     gateway, *_ = build_gateway(services, indexed, tmp_path)
     gateway.allowed_api_hosts = ("api.example.com",)
     # No executor configured: must block before any DNS/network work.
-    result = gateway.invoke("api_request", {"url": "https://api.example.com/x"})
+    result = gateway.invoke(
+        "api_request", {"url": "https://api.example.com/x"}, caller_key="api-3"
+    )
     assert result.status == ToolCallStatus.BLOCKED
     assert "no configured HTTP executor" in result.summary
 
@@ -65,7 +71,11 @@ def test_api_request_blocks_private_address_and_missing_executor(services, index
     original = socket.getaddrinfo
     socket.getaddrinfo = lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))]
     try:
-        blocked = gateway.invoke("api_request", {"url": "https://api.example.com/x"})
+        blocked = gateway.invoke(
+            "api_request",
+            {"url": "https://api.example.com/x"},
+            caller_key="api-4",
+        )
     finally:
         socket.getaddrinfo = original
     assert blocked.status == ToolCallStatus.BLOCKED
@@ -133,7 +143,11 @@ def test_skill_tools_use_the_skills_service(services, indexed, tmp_path):
     listing = gateway.invoke("skill_list", {})
     assert listing.status == ToolCallStatus.SUCCEEDED
     skill = next(item for item in listing.data["skills"] if item["key"] == "tool-skill")
-    run = gateway.invoke("skill_run", {"skill_id": skill["id"], "context_json": '{"goal":"x"}'})
+    run = gateway.invoke(
+        "skill_run",
+        {"skill_id": skill["id"], "context_json": '{"goal":"x"}'},
+        caller_key="skill-1",
+    )
     assert run.status == ToolCallStatus.SUCCEEDED
     assert "Read only" in run.output
 

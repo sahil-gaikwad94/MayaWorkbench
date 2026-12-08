@@ -142,47 +142,50 @@ def test_read_search_and_secret_refusal(services, indexed, tmp_path):
 def test_write_patch_overwrite_and_scope(services, indexed, tmp_path):
     gateway, workspace, *_ = build_gateway(services, indexed, tmp_path)
     written = gateway.invoke(
-        "write_file", {"path": "src/new.py", "content": "x = 1\n"}
+        "write_file", {"path": "src/new.py", "content": "x = 1\n"}, caller_key="write-1"
     )
     assert written.status == ToolCallStatus.SUCCEEDED
     assert (workspace / "src" / "new.py").read_text() == "x = 1\n"
     refused = gateway.invoke(
-        "write_file", {"path": "src/new.py", "content": "x = 2\n"}
+        "write_file", {"path": "src/new.py", "content": "x = 2\n"}, caller_key="write-2"
     )
     assert refused.status == ToolCallStatus.FAILED
     overwritten = gateway.invoke(
-        "write_file", {"path": "src/new.py", "content": "x = 2\n", "overwrite": True}
+        "write_file",
+        {"path": "src/new.py", "content": "x = 2\n", "overwrite": True},
+        caller_key="write-3",
     )
     assert overwritten.status == ToolCallStatus.SUCCEEDED
     secret = gateway.invoke(
         "write_file",
         {"path": "src/credentials.py", "content": "KEY = 'AKIAABCDEFGHIJKLMNOP'\n"},
+        caller_key="write-4",
     )
     assert secret.status in {ToolCallStatus.BLOCKED, ToolCallStatus.FAILED}
     outside = gateway.invoke(
-        "write_file", {"path": "other.py", "content": "x\n"}
+        "write_file", {"path": "other.py", "content": "x\n"}, caller_key="write-5"
     )
     assert outside.status == ToolCallStatus.BLOCKED
 
     patch = (
         "--- a/src/new.py\n+++ b/src/new.py\n@@ -1,1 +1,1 @@\n-x = 2\n+x = 3\n"
     )
-    applied = gateway.invoke("apply_patch", {"patch": patch})
+    applied = gateway.invoke("apply_patch", {"patch": patch}, caller_key="patch-1")
     assert applied.status == ToolCallStatus.SUCCEEDED
     assert (workspace / "src" / "new.py").read_text() == "x = 3\n"
-    stale = gateway.invoke("apply_patch", {"patch": patch})
+    stale = gateway.invoke("apply_patch", {"patch": patch}, caller_key="patch-2")
     assert stale.status == ToolCallStatus.FAILED
 
 
 def test_delete_requires_contract_permission(services, indexed, tmp_path):
     gateway, workspace, *_ = build_gateway(services, indexed, tmp_path)
-    refused = gateway.invoke("delete_file", {"path": "utils.py"})
+    refused = gateway.invoke("delete_file", {"path": "utils.py"}, caller_key="delete-1")
     assert refused.status == ToolCallStatus.BLOCKED
     assert (workspace / "utils.py").exists()
     gateway2, workspace2, *_ = build_gateway(
         services, indexed, tmp_path / "second", allow_delete=True
     )
-    allowed = gateway2.invoke("delete_file", {"path": "utils.py"})
+    allowed = gateway2.invoke("delete_file", {"path": "utils.py"}, caller_key="delete-2")
     assert allowed.status == ToolCallStatus.SUCCEEDED
     assert not (workspace2 / "utils.py").exists()
 
@@ -190,21 +193,27 @@ def test_delete_requires_contract_permission(services, indexed, tmp_path):
 def test_command_allowlist_dependency_network_and_output_cap(services, indexed, tmp_path):
     gateway, *_ = build_gateway(services, indexed, tmp_path)
     refused = gateway.invoke(
-        "run_command", {"argv": ["git", "status"], "timeout_seconds": 5}
+        "run_command",
+        {"argv": ["git", "status"], "timeout_seconds": 5},
+        caller_key="cmd-1",
     )
     assert refused.status == ToolCallStatus.FAILED
     dependency = gateway.invoke(
         "run_command",
         {"argv": ["python", "-m", "pip", "install", "x"], "timeout_seconds": 5},
+        caller_key="cmd-2",
     )
     assert dependency.status == ToolCallStatus.FAILED
     absolute = gateway.invoke(
-        "run_command", {"argv": ["python", "/etc/passwd"], "timeout_seconds": 5}
+        "run_command",
+        {"argv": ["python", "/etc/passwd"], "timeout_seconds": 5},
+        caller_key="cmd-3",
     )
     assert absolute.status == ToolCallStatus.FAILED
     output = gateway.invoke(
         "run_command",
         {"argv": ["python", "-c", "print('x'*5000)"], "timeout_seconds": 5},
+        caller_key="cmd-4",
     )
     assert output.status == ToolCallStatus.SUCCEEDED
     assert output.data["output_truncated"] is True
@@ -216,6 +225,7 @@ def test_command_timeout_and_cancel(services, indexed, tmp_path):
     timed = gateway.invoke(
         "run_command",
         {"argv": ["python", "-c", "import time; time.sleep(5)"], "timeout_seconds": 1},
+        caller_key="cmd-5",
     )
     assert timed.status == ToolCallStatus.TIMED_OUT
     assert timed.data["timed_out"] is True
@@ -239,9 +249,15 @@ def test_runner_rejects_missing_approval_and_bad_timeout(services, indexed, tmp_
         expected_command_spec="a" * 64,
     )
     with pytest.raises(ApprovalError):
-        bare.invoke("write_file", {"path": "utils.py", "content": "x\n", "overwrite": True})
+        bare.invoke(
+            "write_file",
+            {"path": "utils.py", "content": "x\n", "overwrite": True},
+            caller_key="write-x",
+        )
     blocked = bare.invoke(
-        "run_command", {"argv": ["python", "-c", "print(1)"], "timeout_seconds": 5}
+        "run_command",
+        {"argv": ["python", "-c", "print(1)"], "timeout_seconds": 5},
+        caller_key="cmd-x",
     )
     assert blocked.status == ToolCallStatus.BLOCKED
     with pytest.raises(PolicyError):
@@ -268,6 +284,7 @@ def test_deny_by_default_refuses_when_isolation_is_unavailable(
             ],
             "timeout_seconds": 5,
         },
+        caller_key="cmd-deny",
     )
     assert result.status == ToolCallStatus.BLOCKED
     assert result.data["blocked"] is True
@@ -295,6 +312,7 @@ def test_background_child_is_terminated_when_leader_exits(services, indexed, tmp
             ],
             "timeout_seconds": 10,
         },
+        caller_key="cmd-bg",
     )
     assert result.status == ToolCallStatus.SUCCEEDED
     assert result.data["cleanup_required"] is True
@@ -311,6 +329,7 @@ def test_large_output_is_truncated_but_the_command_succeeds(services, indexed, t
     result = gateway.invoke(
         "run_command",
         {"argv": ["python", "-c", "print('y' * 50_000)"], "timeout_seconds": 10},
+        caller_key="cmd-large",
     )
     assert result.status == ToolCallStatus.SUCCEEDED
     assert result.exit_code == 0

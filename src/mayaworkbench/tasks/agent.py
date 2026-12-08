@@ -26,6 +26,7 @@ time, explicit budgets, a no-progress guard, and a mandatory ``finish`` action.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -455,8 +456,16 @@ class ControlledAgent:
                     )
                 continue
 
+            # The agent loop derives a deterministic caller key from the
+            # action signature, so a repeated identical effectful action is
+            # a duplicate call (idempotent replay) instead of a re-execution.
+            caller_key = "agent_" + hashlib.sha256(
+                signature.encode("utf-8")
+            ).hexdigest()[:32]
             try:
-                result = self.tools.invoke(action.tool, action.arguments)
+                result = self.tools.invoke(
+                    action.tool, action.arguments, caller_key=caller_key
+                )
             except ToolError as exc:
                 # A model can emit an argument the tool schema rejects (a path
                 # containing '..', a negative line, an oversized limit). That is

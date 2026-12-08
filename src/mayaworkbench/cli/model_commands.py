@@ -179,14 +179,16 @@ def cmd_model_list(args: argparse.Namespace) -> int:
         ]
     )
     console.section("Configured providers")
+    # ProviderSpec carries no `provider` attribute; the old hasattr fallback
+    # printed the provider's *name* twice and hid the real provider family. The
+    # family is `mode` (e.g. "anthropic", "openai_compatible").
     console.table(
-        ["name", "provider", "model", "mode", "tier", "key"],
+        ["name", "provider", "model", "tier", "key"],
         [
             [
                 spec.name,
-                spec.provider if hasattr(spec, "provider") else spec.name,
-                spec.model,
                 spec.mode,
+                spec.model,
                 spec.tier,
                 "present" if spec.key_present else "absent",
             ]
@@ -201,8 +203,16 @@ def cmd_model_list(args: argparse.Namespace) -> int:
 def cmd_model_route_explain(args: argparse.Namespace) -> int:
     console = args.console
     settings, paths = _context(args)
-    token_budget = args.token_budget or settings.retrieval.default_token_budget
+    # An explicit budget must not be replaced by the default just because it is
+    # 0; a zero budget is invalid input, so it is refused explicitly.
+    token_budget = (
+        args.token_budget
+        if args.token_budget is not None
+        else settings.retrieval.default_token_budget
+    )
     data_policy = args.data_policy or settings.data_policy
+    if token_budget < 1:
+        raise UsageError("--token-budget must be at least 1")
     if args.context_tokens < 0:
         raise UsageError("--context-tokens cannot be negative")
     request = RouteRequest(

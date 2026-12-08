@@ -266,6 +266,10 @@ where = ["src"]
 
 
 def _gitignore() -> str:
+    # A scaffolded project is likely to grow a .env once its owner configures a
+    # model. The workbench skips such files while indexing, but the project's
+    # own Git history must ignore them too, or the first `git add -A` commits
+    # the credentials.
     return """__pycache__/
 *.py[cod]
 .venv/
@@ -277,6 +281,11 @@ dist/
 .coverage
 node_modules/
 .DS_Store
+
+# Local secrets (never commit these)
+.env
+.env.*
+!.env.example
 """
 
 
@@ -710,14 +719,20 @@ def write_scaffold(
                 f"scaffold target is not empty: {root} "
                 "(choose an empty directory, or pass --overwrite deliberately)"
             )
-    else:
+    root_created = False
+    if not root.exists():
         try:
             root.mkdir(parents=True, exist_ok=False)
+            root_created = True
         except OSError as exc:
             raise ScaffoldError(f"cannot create scaffold directory {root}: {exc}") from exc
 
     resolved_root = root.resolve()
     result = ScaffoldResult(root=resolved_root)
+    # Only directories created here are permission-normalised at the end. An
+    # `--overwrite` into an existing tree must not chmod its directories: the
+    # previous `os.walk` loosened every existing directory to 0755.
+    created_dirs: list[Path] = [resolved_root] if root_created else []
 
     for item in files:
         relative = validate_relative_path(item.path)
@@ -726,7 +741,18 @@ def write_scaffold(
             current = current / part
             if current.exists() and current.is_symlink():
                 raise ScaffoldError(f"refusing to write through a symlink: {current}")
-            current.mkdir(exist_ok=True)
+            if current.exists() and not current.is_dir():
+                raise ScaffoldError(
+                    f"cannot create {relative}: {current} exists and is not a directory"
+                )
+            if not current.exists():
+                try:
+                    current.mkdir()
+                except OSError as exc:
+                    raise ScaffoldError(
+                        f"cannot create directory {current} for {relative}: {exc}"
+                    ) from exc
+                created_dirs.append(current)
         target_file = resolved_root / relative
         if target_file.is_symlink():
             raise ScaffoldError(f"refusing to overwrite a symlink: {target_file}")
@@ -745,7 +771,7 @@ def write_scaffold(
 
     # Normalise permissions on directories we created so a shared umask does not
     # leave a tree the current user cannot clean up.
-    for directory, _dirs, _names in os.walk(resolved_root):
+    for directory in created_dirs:
         try:
             os.chmod(directory, 0o755)
         except OSError:  # pragma: no cover - best effort on odd filesystems

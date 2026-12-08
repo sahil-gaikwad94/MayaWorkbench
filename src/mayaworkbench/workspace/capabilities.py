@@ -452,10 +452,273 @@ def probe_execution_capabilities() -> dict[str, Any]:
     return probe_execution_capability_report().as_dict()
 
 
+# ------------------------------------------------------------------ matrix
+
+#: The only statuses a capability may have in this product. There is no
+#: "probably fine": an unverified isolation boundary is ``SHIPPED_UNVERIFIED``,
+#: never ``LIVE_VERIFIED``.
+CAPABILITY_STATUSES = (
+    "LIVE_VERIFIED",
+    "SHIPPED_UNVERIFIED",
+    "PARTIAL",
+    "SPEC_ONLY",
+    "NOT_STARTED",
+)
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+@dataclass(frozen=True)
+class CapabilityRow:
+    """One capability, its single status, where it lives and what proved it."""
+
+    capability: str
+    status: str
+    source: str
+    tests: tuple[str, ...]
+    evidence: str
+
+    def __post_init__(self) -> None:
+        if self.status not in CAPABILITY_STATUSES:
+            raise ValueError(f"unknown capability status {self.status!r}")
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "capability": self.capability,
+            "status": self.status,
+            "source": self.source,
+            "tests": list(self.tests),
+            "evidence": self.evidence,
+        }
+
+
+@dataclass(frozen=True)
+class CapabilityMatrix:
+    """Current truth derived from code registrations and live probes."""
+
+    rows: tuple[CapabilityRow, ...]
+    probe: dict[str, Any]
+
+    def as_dict(self) -> dict[str, Any]:
+        counts: dict[str, int] = {status: 0 for status in CAPABILITY_STATUSES}
+        for row in self.rows:
+            counts[row.status] += 1
+        return {
+            "capabilities": [row.as_dict() for row in self.rows],
+            "counts": counts,
+            "probe": self.probe,
+            "statuses": list(CAPABILITY_STATUSES),
+        }
+
+
+def _registered_tools() -> tuple[list[str], list[str]]:
+    from mayaworkbench.workspace import tools as tool_module
+
+    capabilities = getattr(tool_module, "TOOL_CAPABILITIES", {}) or {}
+    read_only = getattr(tool_module, "READ_ONLY_TOOLS", frozenset()) or ()
+    return sorted(str(name) for name in capabilities), sorted(str(name) for name in read_only)
+
+
+def _checker_families() -> list[str]:
+    from mayaworkbench.tasks.checkers import FAMILIES
+
+    return [str(family.name) for family in FAMILIES]
+
+
+def _discovery_providers() -> list[str]:
+    """Names of the search providers this build actually registers."""
+
+    from mayaworkbench.research import discovery as discovery_module
+
+    base = getattr(discovery_module, "SearchProvider", None)
+    names: set[str] = set()
+    for value in vars(discovery_module).values():
+        if not isinstance(value, type) or base is None or not issubclass(value, base):
+            continue
+        if value is base:
+            continue
+        name = getattr(value, "name", "")
+        if isinstance(name, str) and name:
+            names.add(name)
+    return sorted(names)
+
+
+def _static_rows() -> list[CapabilityRow]:
+    tools, read_only = _registered_tools()
+    families = _checker_families()
+    providers = _discovery_providers()
+    return [
+        CapabilityRow(
+            "tool_gateway",
+            "SHIPPED_UNVERIFIED",
+            "src/mayaworkbench/workspace/tools.py",
+            ("tests/test_tool_gateway_runner.py", "tests/test_advanced_tools.py"),
+            f"{len(tools)} registered tools; {len(read_only)} are in the read-only mask",
+        ),
+        CapabilityRow(
+            "checker_families",
+            "SHIPPED_UNVERIFIED",
+            "src/mayaworkbench/tasks/checkers.py",
+            ("tests/test_checkers.py", "tests/test_agent_intelligence.py"),
+            f"{len(families)} families: {', '.join(families)}",
+        ),
+        CapabilityRow(
+            "research.discovery",
+            "SHIPPED_UNVERIFIED",
+            "src/mayaworkbench/research/discovery.py",
+            ("tests/test_typed_claims.py", "tests/test_fetch_pinning.py"),
+            "registered search providers: " + (", ".join(providers) or "none"),
+        ),
+        CapabilityRow(
+            "sessions",
+            "SHIPPED_UNVERIFIED",
+            "src/mayaworkbench/workspace/sessions.py",
+            ("tests/test_sessions.py", "tests/test_container_sessions.py"),
+            "host and container-owned sessions; container ownership needs a live OCI host",
+        ),
+        CapabilityRow(
+            "environment.provisioning",
+            "PARTIAL",
+            "src/mayaworkbench/workspace/provisioning.py",
+            ("tests/test_environment_provisioning.py", "tests/test_provisioning.py"),
+            "declared steps and inventory run only inside an isolated runtime; no image "
+            "build, package cache or service lifecycle in the provisioner itself",
+        ),
+        CapabilityRow(
+            "environment.images",
+            "PARTIAL",
+            "src/mayaworkbench/workspace/images.py",
+            ("tests/test_runtime_lifecycle.py",),
+            "immutable image manifests, cache keys, inspection and isolated build argv; "
+            "no live build on this host",
+        ),
+        CapabilityRow(
+            "environment.services",
+            "PARTIAL",
+            "src/mayaworkbench/workspace/services.py",
+            ("tests/test_runtime_lifecycle.py",),
+            "declared service start/health/log/stop with a required-service gate; needs a "
+            "runtime that can own a persistent process",
+        ),
+        CapabilityRow(
+            "runtime.recovery",
+            "SHIPPED_UNVERIFIED",
+            "src/mayaworkbench/workspace/recovery.py",
+            ("tests/test_runtime_lifecycle.py",),
+            "per-runtime journal plus idempotent reconciliation (unit-tested; a real "
+            "container stop is host-dependent)",
+        ),
+        CapabilityRow(
+            "runtime.evidence_attestation",
+            "SHIPPED_UNVERIFIED",
+            "src/mayaworkbench/workspace/attestation.py",
+            ("tests/test_runtime_lifecycle.py",),
+            "HMAC-SHA256 runtime evidence with fingerprint staleness and expiry; user key only",
+        ),
+        CapabilityRow(
+            "verification.evidence",
+            "SHIPPED_UNVERIFIED",
+            "src/mayaworkbench/verification/bundle.py",
+            ("tests/test_verification_evidence.py", "tests/test_attestation.py"),
+            "hash-verified bundles with optional user-key signing; no external identity",
+        ),
+        CapabilityRow(
+            "evaluation.run_corpus",
+            "SHIPPED_UNVERIFIED",
+            "src/mayaworkbench/evaluation/corpus.py",
+            ("tests/test_eval_corpus.py",),
+            "hash-pinned run corpus with drift refusal; internal seed corpus only",
+        ),
+    ]
+
+
+def capability_matrix() -> CapabilityMatrix:
+    """Build the capability matrix from registrations and live probes.
+
+    Nothing in this function copies a historical status line: registration rows
+    count what the modules actually export, and execution rows follow the probe
+    report (an unavailable isolated profile can never be ``LIVE_VERIFIED``).
+    """
+
+    report = probe_execution_capability_report().as_dict()
+    rows: list[CapabilityRow] = []
+
+    for name, item in report["trust_profiles"].items():
+        reason = str(item.get("reason") or "")
+        if item["available"] and "live probe" in reason:
+            status = "LIVE_VERIFIED"
+        elif item["available"]:
+            status = "SHIPPED_UNVERIFIED"
+        else:
+            status = "PARTIAL"
+        rows.append(
+            CapabilityRow(
+                f"execution.profile.{name}",
+                status,
+                "src/mayaworkbench/workspace/capabilities.py",
+                ("tests/test_runner_capabilities.py",),
+                reason,
+            )
+        )
+
+    for name, item in report["execution_backends"].items():
+        if name == "trusted-local":
+            rows.append(
+                CapabilityRow(
+                    "execution.backend.trusted-local",
+                    "SHIPPED_UNVERIFIED",
+                    "src/mayaworkbench/workspace/backends.py",
+                    ("tests/test_execution_backends.py",),
+                    str(item.get("boundary") or "host user privileges; NOT a sandbox"),
+                )
+            )
+            continue
+        available = bool(item.get("available"))
+        rows.append(
+            CapabilityRow(
+                f"execution.backend.{name}",
+                "LIVE_VERIFIED" if available else "SHIPPED_UNVERIFIED",
+                "src/mayaworkbench/workspace/backends.py",
+                ("tests/test_execution_backends.py", "tests/test_runtime_workspace.py"),
+                (
+                    "live in-container probe passed"
+                    if available
+                    else "; ".join(item.get("reasons") or []) or "implemented; not live-verified here"
+                ),
+            )
+        )
+
+    for name, item in report["limits"].items():
+        available = bool(item.get("available"))
+        rows.append(
+            CapabilityRow(
+                f"resource_limit.{name}",
+                "SHIPPED_UNVERIFIED" if available else "PARTIAL",
+                "src/mayaworkbench/workspace/resource_limits.py",
+                ("tests/test_runner_limits.py", "tests/test_runtime_lifecycle.py"),
+                str(item.get("detail") or item.get("mechanism") or ""),
+            )
+        )
+
+    rows.extend(_static_rows())
+    return CapabilityMatrix(rows=tuple(rows), probe=report)
+
+
+def capability_source_exists(relative: str) -> bool:
+    """Whether a matrix row points at a real file (used by its regression test)."""
+
+    return (_PROJECT_ROOT / relative).is_file()
+
+
 __all__ = [
+    "CAPABILITY_STATUSES",
+    "CapabilityMatrix",
+    "CapabilityRow",
     "ExecutionCapabilityReport",
     "_OCI_LIMIT_PROBE",
     "_verified_limit",
+    "capability_matrix",
+    "capability_source_exists",
     "verified_limits_from_probe",
     "probe_execution_capability_report",
     "probe_execution_capabilities",

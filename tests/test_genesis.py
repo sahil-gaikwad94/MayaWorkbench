@@ -16,7 +16,9 @@ strings:
 
 from __future__ import annotations
 
+import json
 import os
+import stat
 import subprocess
 from pathlib import Path
 
@@ -65,6 +67,32 @@ def test_idea_analysis_records_kind_evidence():
     assert "cli" in cli.kind_evidence
     assert api.kind == ProjectKind.API_SERVICE
     assert api.kind_evidence
+
+
+def test_kind_signals_match_words_not_substrings():
+    """A short signal must not fire inside an unrelated word.
+
+    Substring matching turned "builds" into the web signal ``ui`` and "space"
+    into ``spa``, so a Rust build tool and a physics library were scaffolded as
+    static web pages instead of an application and a library.
+    """
+
+    rust = analyze_idea("a tool that builds Rust binaries for embedded devices")
+    assert rust.kind == ProjectKind.APPLICATION
+    assert "ui" not in rust.kind_evidence
+
+    physics = analyze_idea("a space simulation library for physics students")
+    assert physics.kind == ProjectKind.LIBRARY
+    assert "spa" not in physics.kind_evidence
+
+    capital = analyze_idea("a capital markets report generator")
+    assert capital.kind != ProjectKind.API_SERVICE
+
+
+def test_kind_signals_still_match_plurals_and_inflections():
+    assert analyze_idea("a CLI that trains models").kind == ProjectKind.ML_EXPERIMENT
+    assert analyze_idea("an API with two endpoints").kind == ProjectKind.API_SERVICE
+    assert analyze_idea("a tool for processing web apps").kind == ProjectKind.WEB_APP
 
 
 def test_analysis_marks_stack_as_assumed_not_stated():
@@ -214,6 +242,28 @@ def test_scaffold_refuses_to_overwrite_an_existing_file(tmp_path: Path):
         write_scaffold(tmp_path / "p", files)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="directory modes are POSIX-specific")
+def test_overwrite_does_not_change_existing_directory_permissions(tmp_path: Path):
+    """`--overwrite` must not chmod directories it did not create.
+
+    The writer used to walk the whole target and chmod every directory to 0755,
+    silently loosening the permissions of an existing project it was writing
+    into.
+    """
+
+    target = tmp_path / "existing"
+    target.mkdir()
+    private = target / "private"
+    private.mkdir()
+    private.chmod(0o700)
+    analysis = analyze_idea("a library for notes")
+    files = render_scaffold(ScaffoldRequest(analysis=analysis))
+    write_scaffold(target, files, overwrite=True)
+    assert stat.S_IMODE(private.stat().st_mode) == 0o700
+    # Directories the scaffold created are still normalised.
+    assert stat.S_IMODE((target / "tests").stat().st_mode) == 0o755
+
+
 def test_model_strategy_without_files_is_refused():
     analysis = analyze_idea("a CLI for notes")
     with pytest.raises(ScaffoldError):
@@ -232,6 +282,17 @@ def test_model_strategy_keeps_local_documents():
     by_path = {item.path: item for item in files}
     assert by_path["main.py"].origin.value == "MODEL"
     assert by_path["SPEC.md"].origin.value == "DOCUMENT"
+
+
+def test_generated_gitignore_excludes_local_secret_files():
+    """A scaffolded project must not commit a .env created later."""
+
+    analysis = analyze_idea("a CLI for notes")
+    files = {item.path: item.content for item in render_scaffold(ScaffoldRequest(analysis=analysis))}
+    ignored = files[".gitignore"].splitlines()
+    assert ".env" in ignored
+    assert ".env.*" in ignored
+    assert "!.env.example" in ignored
 
 
 def test_empty_strategy_writes_documents_only(tmp_path: Path):
@@ -332,6 +393,79 @@ def test_plan_requires_a_spec(services, project):
     genesis = services.genesis_service.start(project, "a CLI for notes").genesis
     with pytest.raises(GenesisError):
         services.genesis_service.write_plan(genesis)
+
+
+def _ready_genesis(service, project, idea: str = "a CLI for notes"):
+    genesis = service.start(project, idea).genesis
+    service.answer_all(genesis, assumed_default="standard library only")
+    service.write_spec(genesis)
+    genesis = service.get(genesis.id)
+    service.write_plan(genesis)
+    return service.get(genesis.id)
+
+
+def test_scaffold_refuses_to_commit_an_existing_repository(services, project, tmp_path):
+    """A scaffold must never commit a user's existing repository.
+
+    `git init` in an existing repository is a no-op, so the old `git add -A`
+    then committed the user's unrelated files (including a secret) into a
+    commit labelled "Initial scaffold from a project idea".
+    """
+
+    target = tmp_path / "existing-repo"
+    target.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=target, check=True)
+    (target / "tracked.txt").write_text("user work\n", encoding="utf-8")
+    subprocess.run(["git", "add", "tracked.txt"], cwd=target, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.email=user@example.test",
+            "-c",
+            "user.name=User",
+            "commit",
+            "-qm",
+            "user work",
+        ],
+        cwd=target,
+        check=True,
+    )
+    (target / "secret.txt").write_text("SECRET=xyz\n", encoding="utf-8")
+
+    genesis = _ready_genesis(services.genesis_service, project)
+    with pytest.raises(GenesisError):
+        services.genesis_service.scaffold(genesis, target, overwrite=True)
+
+    # Refused before writing anything, and the user's history is untouched.
+    assert not (target / "README.md").exists()
+    log = subprocess.run(
+        ["git", "log", "--format=%s"], cwd=target, capture_output=True, text=True, check=True
+    ).stdout
+    assert "Initial scaffold" not in log
+    assert (target / "secret.txt").read_text(encoding="utf-8") == "SECRET=xyz\n"
+
+
+def test_scaffold_commit_stages_only_scaffold_files(services, project, tmp_path):
+    """`--overwrite` into a non-empty directory must not commit its old files."""
+
+    target = tmp_path / "with-notes"
+    target.mkdir()
+    (target / "notes.txt").write_text("preexisting notes\n", encoding="utf-8")
+
+    genesis = _ready_genesis(services.genesis_service, project)
+    outcome = services.genesis_service.scaffold(genesis, target, overwrite=True)
+
+    changed = subprocess.run(
+        ["git", "show", "--pretty=format:", "--name-only", "HEAD"],
+        cwd=outcome.scaffold.root_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert "README.md" in changed
+    assert "notes.txt" not in changed
+    assert (target / "notes.txt").read_text(encoding="utf-8") == "preexisting notes\n"
 
 
 def test_scaffold_creates_a_real_commit_and_pins_a_snapshot(services, project, tmp_path):
@@ -497,6 +631,31 @@ def test_cli_end_to_end(services, project, home, tmp_path, capsys):
     )
     captured = capsys.readouterr()
     assert "Created task" in captured.out or "handed off" in captured.out
+
+
+def test_genesis_start_input_errors_use_the_json_error_envelope(home, capsys):
+    """A usage error must keep the documented --json contract.
+
+    `genesis start` raised SystemExit with plain text, which bypassed both the
+    typed error envelope and the documented exit code 2.
+    """
+
+    code = main(
+        [
+            "--home",
+            str(home),
+            "--json",
+            "genesis",
+            "start",
+            "--from-file",
+            str(Path("nope") / "missing-idea.txt"),
+        ]
+    )
+    assert code == 2
+    captured = capsys.readouterr()
+    payload = json.loads(captured.err)
+    assert payload["code"] == "USAGE_ERROR"
+    assert "does not exist" in payload["error"]
 
 
 def test_cli_run_does_every_stage(services, project, home, tmp_path):

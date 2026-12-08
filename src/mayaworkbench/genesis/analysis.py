@@ -303,10 +303,50 @@ def derive_title(idea: str) -> str:
     return title or "Untitled Project"
 
 
+#: Tokens of an idea, used for whole-word signal matching. Hyphenated words are
+#: kept whole so a signal such as "fine-tune" can still match "fine-tuning".
+_WORD = re.compile(r"[a-z0-9][a-z0-9+#._-]*")
+#: Endings that turn a signal into an ordinary inflection ("model" -> "models",
+#: "train" -> "training"). They are only accepted after a signal of four or
+#: more characters, so a short signal can never match a different word.
+_SIGNAL_AFFIXES = frozenset({"s", "es", "ed", "ing", "er", "ers", "d"})
+
+
+def _signal_present(lowered: str, signal: str) -> bool:
+    """Whether ``signal`` appears as a word, or as an inflection of one.
+
+    Substring matching is wrong for this lexicon: ``ui`` occurs inside
+    "builds", ``spa`` inside "space" and ``api`` inside "capital", so a plain
+    ``in`` test classified "a tool that builds Rust binaries" as a web app and
+    "a space simulation library" as a web app instead of a library. Every
+    signal is matched on word boundaries; a longer signal also accepts its
+    common inflections so "trains"/"training" still count as "train".
+    """
+
+    if " " in signal:
+        # A multi-word phrase is matched with boundaries on both ends.
+        pattern = (
+            r"(?<![a-z0-9])"
+            + r"\s+".join(re.escape(part) for part in signal.split(" "))
+            + r"s?(?![a-z0-9])"
+        )
+        return re.search(pattern, lowered) is not None
+    for token in _WORD.findall(lowered):
+        if token == signal or token == signal + "s":
+            return True
+        # "library" -> "libraries"
+        if token.endswith("ies") and token[:-3] + "y" == signal:
+            return True
+        if len(signal) >= 4 and token.startswith(signal):
+            if token[len(signal):] in _SIGNAL_AFFIXES:
+                return True
+    return False
+
+
 def _detect_kind(lowered: str) -> tuple[ProjectKind, list[str]]:
     best: tuple[ProjectKind, list[str]] | None = None
     for kind, signals in _KIND_SIGNALS:
-        hits = [signal for signal in signals if signal in lowered]
+        hits = [signal for signal in signals if _signal_present(lowered, signal)]
         if hits and (best is None or len(hits) > len(best[1])):
             best = (kind, hits)
     if best is None:

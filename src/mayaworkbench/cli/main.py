@@ -297,6 +297,7 @@ def build_parser() -> argparse.ArgumentParser:
     from mayaworkbench.cli.skill_commands import register_skill_commands
     from mayaworkbench.cli.workspace_commands import register_workspace_commands
     from mayaworkbench.cli.task_commands import register_task_commands
+    from mayaworkbench.cli.graph_commands import register_graph_commands
     from mayaworkbench.cli.verification_commands import register_verification_commands
 
     register_research_commands(sub)
@@ -317,6 +318,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_skill_commands(sub)
     register_semantic_commands(sub)
     register_genesis_commands(sub)
+    register_graph_commands(sub)
 
     worker = sub.add_parser("worker", help="Run the durable task worker process")
     worker.add_argument("--once", action="store_true", help="Process one job and exit")

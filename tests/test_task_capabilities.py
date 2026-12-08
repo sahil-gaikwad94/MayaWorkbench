@@ -32,6 +32,7 @@ def test_process_execute_capability_is_required_for_commands(services, indexed, 
     result = gateway.invoke(
         "run_command",
         {"argv": ["python", "-c", "print('should not run')"], "timeout_seconds": 5},
+        caller_key="cmd-1",
     )
     assert result.status == ToolCallStatus.BLOCKED
     assert "process.execute" in result.summary
@@ -43,7 +44,7 @@ def test_file_read_capability_allows_reads_but_not_writes(services, indexed, tmp
     read = gateway.invoke("read_file", {"path": "utils.py"})
     assert read.status == ToolCallStatus.SUCCEEDED
     write = gateway.invoke(
-        "write_file", {"path": "utils.py", "content": "value = 2\n"}
+        "write_file", {"path": "utils.py", "content": "value = 2\n"}, caller_key="write-1"
     )
     assert write.status == ToolCallStatus.BLOCKED
     assert "file.write" in write.summary
@@ -89,7 +90,9 @@ def test_legacy_contract_without_grants_keeps_approval_policy(services, indexed,
     gateway, workspace, *_ = build_gateway(services, indexed, tmp_path)
     assert gateway.contract.constraints.capabilities == []
     result = gateway.invoke(
-        "write_file", {"path": "utils.py", "content": "value = 3\n", "overwrite": True}
+        "write_file",
+        {"path": "utils.py", "content": "value = 3\n", "overwrite": True},
+        caller_key="write-2",
     )
     assert result.status == ToolCallStatus.SUCCEEDED, result.error
     assert (workspace / "utils.py").read_text() == "value = 3\n"

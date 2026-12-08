@@ -21,6 +21,9 @@ from mayaworkbench.genesis.model_scaffold import ModelScaffoldProposer
 from mayaworkbench.genesis.service import GenesisService
 from mayaworkbench.indexing.indexer import Indexer
 from mayaworkbench.indexing.impact import ImpactAnalyzer
+from mayaworkbench.indexing.graph_queries import GraphQueryService
+from mayaworkbench.indexing.graph_updates import GraphUpdater
+from mayaworkbench.indexing.world_model import WorldModelBuilder
 from mayaworkbench.indexing.map import RepositoryMapService
 from mayaworkbench.memory.service import MemoryService
 from mayaworkbench.skills.service import SkillsService
@@ -45,6 +48,7 @@ from mayaworkbench.retrieval.search import SearchService
 from mayaworkbench.retrieval.service import RetrievalService
 from mayaworkbench.storage.artifacts import ArtifactStore
 from mayaworkbench.storage.db import Database
+from mayaworkbench.storage.graph_store import GraphStore
 from mayaworkbench.storage.stores import (
     ApprovalStore,
     ClaimMappingStore,
@@ -149,6 +153,9 @@ class Services:
     genesis_store: "GenesisStore"
     genesis_service: "GenesisService"
     reproduction_service: "ReproductionService"
+    graph_store: GraphStore
+    graph_updater: GraphUpdater
+    graph_queries: GraphQueryService
 
     @classmethod
     def open(
@@ -446,6 +453,26 @@ class Services:
             experiments=experiment_service,
             workspaces=execution_workspaces,
         )
+        graph_store = GraphStore(db)
+        world_model_builder = WorldModelBuilder(
+            db=db,
+            files=files,
+            symbols=symbols,
+            claims=claims,
+            mappings=mappings,
+            documents=documents,
+            experiments=experiment_store,
+            tasks=task_store,
+        )
+        graph_updater = GraphUpdater(
+            graph=graph_store,
+            builder=world_model_builder,
+        )
+        graph_queries = GraphQueryService(
+            graph=graph_store,
+            updater=graph_updater,
+        )
+
         return cls(
             paths=paths,
             settings=settings,
@@ -509,6 +536,9 @@ class Services:
             genesis_store=genesis_store,
             genesis_service=genesis_service,
             reproduction_service=reproduction_service,
+            graph_store=graph_store,
+            graph_updater=graph_updater,
+            graph_queries=graph_queries,
         )
 
     # Short aliases used by the worker/agent layer; the dataclass fields keep

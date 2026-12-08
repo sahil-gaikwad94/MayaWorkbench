@@ -1,10 +1,101 @@
 # Implementation status (truth table)
 
+## 2026-12-08 — current capability truth (WP0 + WP1 + WP2 + WP3)
+
+**This section is the current truth.** The dated sections below it are kept as
+historical records; where an older row uses `EXPERIMENTAL` or `UNVERIFIED` in a
+status cell, read it as `SHIPPED_UNVERIFIED` under the vocabulary below.
+
+Roadmap: `MayaWorkbench_Next_Stage_Product_and_Implementation_Roadmap.md`
+section 15. Every row is generated or verified against the named module and
+test; `maya runner matrix` recomputes the execution rows from live probes.
+
+### Status vocabulary (one status per capability)
+
+| Status | Meaning |
+|---|---|
+| `LIVE_VERIFIED` | Exercised by a live probe **in this environment** |
+| `SHIPPED_UNVERIFIED` | Implemented and unit/integration tested; the live boundary was not exercised here |
+| `PARTIAL` | A real but narrower implementation exists; the named capability does not |
+| `SPEC_ONLY` | Designed/specified but not implemented |
+| `NOT_STARTED` | No implementation |
+
+### WP0 — baseline truth, docs and release gates
+
+| Roadmap exit criterion | Implementation | Test | Status |
+|---|---|---|---|
+| Each capability has one status pointing at source and tests | `workspace/capabilities.py::capability_matrix`, `maya runner matrix`; rows are checked against real files and include tool, checker and research-provider registrations | `tests/test_runtime_lifecycle.py` | `SHIPPED_UNVERIFIED` |
+| CI distinguishes a skip from a pass | `tools/test_matrix.py` (JUnit-derived counts, `EXPECTED_SKIPS`, fails on an undeclared skip) + `.github/workflows/ci.yml` | `tools/test_matrix.py` itself is the gate | `SHIPPED_UNVERIFIED` |
+| Full deterministic suite is reproducible and recorded | layered matrix: 105 files, 1098 collected, 1091 passed, 0 failed, 7 recorded skips | `docs/test-matrix.md` | `SHIPPED_UNVERIFIED` |
+| PDF fallback present and tested with `pypdf` installed | `research/pdf.py` typed fallback and `EncryptedPdfError` | `tests/test_research_documents.py` | `SHIPPED_UNVERIFIED` |
+| Per-limit evidence, no false enforcement | `workspace/resource_limits.py` single comparison, `CommandResult.limits`, container readback | `tests/test_runner_limits.py`, `tests/test_runtime_lifecycle.py` | `SHIPPED_UNVERIFIED` |
+| Live OCI capability probe | `maya runner doctor` / `MAYA_OCI_SMOKE=1`; this host has no rootless runtime and no writable cgroup v2 | `tests/integration/test_container_escape_live.py` (skipped) | `PARTIAL` |
+| Playwright UI smoke | DOM-free assertions pass; browser render skipped (Playwright absent, and a bundled Chromium cannot launch here without `libglib-2.0.so.0`) | `tests/test_workbench_ui.py` | `PARTIAL` |
+| Worker kill/restart/cancel at durable boundaries | settled runs are not re-executed; a crash settles the run; a stolen lease is rejected | `tests/test_task_workflow.py`, `tests/test_concurrency.py` | `SHIPPED_UNVERIFIED` |
+| Research-provider docs match code | matrix reads `SearchProvider` registrations (Crossref plus the in-memory provider); no OpenAlex/arXiv claim | `tests/test_runtime_lifecycle.py` | `SHIPPED_UNVERIFIED` |
+| Internal baseline corpus frozen and hashed | 25 tasks, five families, corpus hash `05d5bac8775ee3ba503f9da74bbe969bbe16b61de723901b409d967c452cc8b0` | `tests/test_eval_live.py`, `docs/evaluation-plan.md` | `SHIPPED_UNVERIFIED` |
+
+### WP1 — verified runtime and environment lifecycle
+
+| Roadmap requirement | Implementation | Test | Status |
+|---|---|---|---|
+| Read-only source plus writable patch area | `RootlessContainerBackend` mounts the frozen sanitized snapshot at `/src` (ro) and the populated overlay at `/work` (rw); the user worktree is never mounted | `tests/test_execution_backends.py`, `tests/test_container_sessions.py` | `SHIPPED_UNVERIFIED` |
+| Host canaries for home, credentials, sockets, network | in-container probe reads a host canary, the container HOME canary, an SSH-agent path, a container-engine socket, and attempts a `/src` write; each has a mandatory gate | `tests/test_execution_backends.py` | `SHIPPED_UNVERIFIED` |
+| Resource request and observed-enforcement contract | `workspace/resource_limits.py`: `ResourceContract` from the policy, `compare_limit`, aggregate status; used by the backend's per-limit evidence | `tests/test_runtime_lifecycle.py` | `SHIPPED_UNVERIFIED` |
+| cgroup CPU/memory/PID limits observed inside the guest | `cgroup-v2` readbacks with `max` rejected; `process_count` only from a verified scope or container | `tests/test_cgroup_limits.py`, `tests/test_execution_backends.py` | `PARTIAL` (no cgroup v2 delegation or OCI host here) |
+| Immutable image manifest and build lifecycle | `workspace/images.py`: digest-pinned manifest, cache key, inspection, isolated-build argv, host build refused | `tests/test_runtime_lifecycle.py` | `PARTIAL` (no live build) |
+| Declared service lifecycle with health checks | `workspace/services.py`: start, health probe, bounded log capture, required-service gate, stop on every exit path | `tests/test_runtime_lifecycle.py` | `PARTIAL` (needs a runtime that owns persistent processes) |
+| Idempotent cleanup and post-crash reconciliation | `workspace/recovery.py` journal + `maya runner recover`; path-escape refusal; repeated runs are safe | `tests/test_runtime_lifecycle.py`, `tests/test_execution_backends.py` | `SHIPPED_UNVERIFIED` |
+| Recovery wired into the backend lifecycle | every provisioned runtime is journalled before use and de-journalled on stop | `tests/test_execution_backends.py` | `SHIPPED_UNVERIFIED` |
+| Signed runtime capability evidence with expiry | `workspace/attestation.py`: HMAC-SHA256 over metadata, evidence digest, runtime fingerprint, expiry, `UNATTESTED` level | `tests/test_runtime_lifecycle.py` | `SHIPPED_UNVERIFIED` (user key only) |
+| Unsupported capabilities block instead of false green | `provision()` raises `RuntimeUnavailable`; session/service managers refuse `LOCAL_TRUSTED`; image builds refuse non-isolated profiles | `tests/test_execution_backends.py`, `tests/test_runtime_lifecycle.py` | `SHIPPED_UNVERIFIED` |
+| Baseline and candidate use equivalent environments | `verification/service.py::_baseline_runtime` parity (image, mount policy, resource policy, sanitizer, manifest) | `tests/test_isolation_contract.py` | `SHIPPED_UNVERIFIED` |
+
+### WP2 — engineering world model
+
+| Roadmap requirement | Implementation | Test | Status |
+|---|---|---|---|
+| Node/edge/provenance/confidence contracts | `domain/world_model.py` strict models, `domain/enums.py` enums, id and confidence helpers | `tests/test_world_model.py` | `SHIPPED_UNVERIFIED` |
+| Relational graph tables | migration `0013_world_model.sql` (graph_nodes, graph_edges, graph_ingestions) | `tests/test_world_model.py` | `SHIPPED_UNVERIFIED` |
+| Four ingestion projections (INDEX, RESEARCH, TASK, EXPERIMENT) | `indexing/world_model.py` builder + `storage/graph_store.py` store | `tests/test_world_model.py`, `tests/test_world_model_properties.py` | `SHIPPED_UNVERIFIED` |
+| Idempotent ingestion via deterministic ids | `graph_node_id`/`graph_edge_id`, skip on unchanged digest | `tests/test_world_model.py`, `tests/test_world_model_properties.py` | `SHIPPED_UNVERIFIED` |
+| Heuristic provenance capped LOW | `trusted_confidence`, `provenance_from_index`, `is_heuristic` | `tests/test_world_model.py` | `SHIPPED_UNVERIFIED` |
+| TESTS/CONFIGS edges only from observed import/call edges | relation filtering in the query layer | `tests/test_world_model.py` | `SHIPPED_UNVERIFIED` |
+| Stale snapshot fails closed | `require_current` raises `GraphNotBuiltError`/`GraphStaleError` (exit code 3) | `tests/test_world_model.py` | `SHIPPED_UNVERIFIED` |
+| Bounded deterministic traversal with explain/impact | `indexing/graph_queries.py` heap ordering, depth/node/edge caps, `truncated` flag | `tests/test_world_model.py`, `tests/test_world_model_properties.py` | `SHIPPED_UNVERIFIED` |
+| CLI `maya graph ingest|status|explain|impact|stats` | `cli/graph_commands.py` registered in `cli/main.py` | `tests/test_world_model.py` | `SHIPPED_UNVERIFIED` |
+
+### WP3 — tool gateway and process/session manager
+
+| Roadmap requirement | Implementation | Test | Status |
+|---|---|---|---|
+| Typed tool registry, schema validation and closed capability allowlist | `workspace/tools.py`: `ToolName`, `TOOL_CAPABILITIES`, `READ_ONLY_TOOLS`, per-tool pydantic `Record` argument models, `ToolGateway.invoke` gates | `tests/test_tool_gateway_runner.py`, `tests/test_task_capabilities.py`, `tests/test_advanced_tools.py`, `tests/test_tool_contracts.py` | `SHIPPED_UNVERIFIED` |
+| Structured errors, redacted audit arguments and ToolCall evidence | `ToolResult` statuses, typed `ToolBlocked`/`ApprovalError`, redaction, `ToolCallStore` create/complete, output artifacts | `tests/test_tool_gateway_runner.py`, `tests/test_advanced_tools.py` | `SHIPPED_UNVERIFIED` |
+| Workspace read/search/patch tools with path policy | `read_file`, `list_files`, `search_text`, `find_symbol`, `apply_patch`, `write_file`, `delete_file` plus `workspace/policy.py` | `tests/test_tool_gateway_runner.py` | `SHIPPED_UNVERIFIED` |
+| Git tools | `git_status`, `git_diff`, `git_history` | `tests/test_tool_gateway_runner.py` | `SHIPPED_UNVERIFIED` |
+| Terminal/build/test tools with command policy, timeout and cancel | `run_command`, `run_check` through `workspace/runner.py` `CommandPolicy`/`CommandRunner` | `tests/test_tool_gateway_runner.py` | `SHIPPED_UNVERIFIED` |
+| Persistent process sessions (stream, replay, input, idle timeout, redaction, cleanup) | `workspace/sessions.py`: `SessionManager`, `LocalProcessSessionBackend`, `kill_process_group`, `stream`/`stream_text`, `replay_session`, `send_input`, `stop`/`stop_all`, `collect_artifacts`/`export_session` | `tests/test_sessions.py` | `SHIPPED_UNVERIFIED` |
+| PTY mode | `OpenSessionArgs.use_pty`, PTY master drain in `LocalProcessSessionBackend`; PTY refused in the container profile | `tests/test_sessions.py::test_pty_session_streams_and_accepts_input` | `LIVE_VERIFIED` |
+| Session processes live in the task container | `workspace/container_sessions.py` `ContainerSessionBackend` (OCI exec); PTY refused there | `tests/test_container_sessions.py` | `SHIPPED_UNVERIFIED` (fake OCI; live boundary pending) |
+| Advanced tools: api_request (host allowlist), db_query (read-only, dir-gated), env_detect, logs_read (redaction), notebook_inspect, skill_list, skill_run | `workspace/tools.py::_advanced_tool` with `allowed_api_hosts`, `allowed_db_dirs`, `allowed_log_dirs` | `tests/test_advanced_tools.py` | `SHIPPED_UNVERIFIED` |
+| Machine-readable tool contract registry (plan §8.3) | `workspace/tool_contracts.py`: `TOOL_CONTRACTS`, `TOOL_IDEMPOTENCY`, `tool_contract()`, `tool_names()`; every contract declares tool id, version, input schema model, output schema, capabilities, risk, side effects, network policy, resource limits, idempotency, approval policy and evidence outputs; the gateway validates tool identity against the registry | `tests/test_tool_contracts.py` | `SHIPPED_UNVERIFIED` |
+| Duplicate-call (idempotency) handling in the tool gateway | effectful tools (`apply_patch`, `write_file`, `delete_file`, `run_command`, `run_check`, `open_session`, `send_input`, `stop_session`, `skill_run`, `api_request`) require a caller key; the same `(tool, caller_key)` with identical arguments replays the recorded result without re-execution (`ToolResult.replayed=True`, one `TOOL_INVOKED` REPLAY event); the same key with different arguments raises `ToolError`; read-only tools ignore the caller key | `tests/test_tool_contracts.py`, `tests/test_tool_gateway_runner.py`, `tests/test_advanced_tools.py`, `tests/test_robustness.py`, `tests/test_sessions.py`, `tests/test_task_capabilities.py` | `SHIPPED_UNVERIFIED` |
+
+### Remaining unverified boundaries
+
+`ROOTLESS_CONTAINER` and every live harness remain `PARTIAL` on this host: there
+is no rootless OCI runtime, no writable cgroup v2 delegation, no Playwright
+browser and no model key. Those are environment limits, not passes.
+Duplicate-call idempotency is implemented in-memory on the `ToolGateway`
+(`ToolGateway._idempotent`); a replay is not durable across gateway restarts.
+
 This document maps vision claims to implemented code and tests. It exists to
 prevent a specification, a phase report, or a blueprint pseudocode from being
 described as a shipped capability. Status values:
 
-- `SHIPPED` — implemented, exercised by an automated test, and honestly bounded.
+- `LIVE_VERIFIED` — exercised by a live probe in this environment.
+- `SHIPPED_UNVERIFIED` — implemented and unit/integration tested; the live
+  boundary was not exercised here. Historical rows written as `SHIPPED` mean this.
 - `PARTIAL` — a real but narrower implementation exists; the named capability does not.
 - `SPEC_ONLY` — designed/specified in a vision document but not implemented.
 - `NOT_STARTED` — no implementation.
@@ -476,3 +567,34 @@ host forces: DB-backed files on `TMPDIR=/dev/shm`, exec-dependent files on
 `TMPDIR=/tmp`). The seven skips remain the opt-in OCI and live-model harnesses
 and the Playwright smoke test. No container-isolation, live-provider or hosted
 claim is licensed by this run.
+
+## 2026-12-08 second end-to-end audit
+
+The whole product was read again (vision docs, every module, the test suite) and
+driven through the real CLI on fresh `MAYA_HOME`s: `init`, the complete genesis
+pipeline (start -> answer -> spec -> plan -> scaffold -> pinned snapshot ->
+handoff), repository add, snapshot, index, inspect, issues, search, symbol,
+`ask`, impact, research/claims/mapping, memo, memory, skills, connectors,
+workspaces, experiments, evaluation, runner profiles and doctor, tasks with a
+separate worker, the API on loopback, and all 178 argparse leaf commands parsed
+and invoked with a timeout. The deterministic suite was then rerun after the
+fixes. Seven defects were found and fixed; no status above was promoted.
+
+| Defect found by using the product | Cause | Fix | Test |
+|---|---|---|---|
+| `maya genesis scaffold --overwrite` into an existing Git repository committed the user's untracked files (a reproduction committed `secret.txt`) into the commit "Initial scaffold from a project idea" | `git init` in an existing repository is a no-op, and `_initial_commit` then ran `git add -A` over the whole tree | a target that already contains `.git` is refused before anything is written; `_initial_commit` repeats the check and stages only the scaffold's own paths, warning only about those paths | `tests/test_genesis.py::test_scaffold_refuses_to_commit_an_existing_repository`, `::test_scaffold_commit_stages_only_scaffold_files` |
+| Idea kind detection matched signals as substrings: `ui` inside "builds", `spa` inside "space", `api` inside "capital" | `any(signal in lowered)` over the idea text | whole-word matching with plural/inflection affixes (`s/es/ed/ing/er/ers/d`, `ies -> y`) and word boundaries for multiword signals | `::test_kind_signals_match_words_not_substrings`, `::test_kind_signals_still_match_plurals_and_inflections` |
+| `maya ask --budget 0` and `maya model route explain --token-budget 0` silently used the default budget while other invalid budgets were refused | `budget = budget or default` treats 0 as "not given" | explicit `is not None`; zero is refused with `USAGE_ERROR` / exit 2 | `tests/test_qa.py::test_zero_token_budget_is_refused_rather_than_defaulted`, `tests/test_model_platform.py::test_route_explain_refuses_a_zero_token_budget` |
+| `maya genesis start` input errors (missing idea, unreadable `--from-file`) printed a bare message and exited without the documented JSON error envelope | the path raised `SystemExit(str)` instead of a typed error | raises `UsageError`; file reads are wrapped | `::test_genesis_start_input_errors_use_the_json_error_envelope` |
+| `maya genesis scaffold --overwrite` chmod 0755 every existing directory in the target, loosening a user's permissions | the `os.walk` chmod loop covered the whole target | only the root and directories the scaffold actually created are normalised | `::test_overwrite_does_not_change_existing_directory_permissions` |
+| `maya model list` printed the provider as "primary" (the spec name) instead of its family | stale `hasattr(spec, "provider")` fallback on `ProviderSpec`, which has no such field | print `spec.mode` (the real provider family) and drop the duplicate `mode` column | `tests/test_model_platform.py::test_model_list_shows_the_provider_family_not_its_name` |
+| The scaffolded project's `.gitignore` ignored no `.env`, so a later `git add -A` could commit credentials | template omission | ignore `.env` and `.env.*`, keep `.env.example` tracked | `::test_generated_gitignore_excludes_local_secret_files` |
+
+Verification on this VM: `python -m compileall -q src` exit 0; **1044 collected,
+1043 passed, 1 skipped, 0 failed, 0 errors** over the 99 unit test files (JUnit
+counts summed; DB-backed files on `TMPDIR=/dev/shm`, exec-dependent files on
+`TMPDIR=/tmp`). Six env-gated integration probes (three OCI, three live model)
+were not enabled; with the Playwright browser smoke test they are the same seven
+skips as the previous pass. The API's Host, origin and path-traversal guards were
+re-verified on loopback. No container-isolation, live-provider or hosted claim is
+licensed by this run.

@@ -58,6 +58,14 @@ if mode == "stop":
     sys.exit(0)
 
 if mode == "inspect":
+    if "--type" in args and "image" in args:
+        print(json.dumps([{
+            "Digest": "sha256:" + "a" * 64,
+            "Os": "linux",
+            "Architecture": "amd64",
+            "Size": 1234,
+        }]))
+        sys.exit(0)
     print("false" if marker("session-down") else "true")
     sys.exit(0)
 
@@ -109,6 +117,14 @@ if "MAYA_PROBE" in " ".join(args):
         "work_secret_read": "absent",
         "source_secret_read": "absent",
         "host_canary_read": "absent",
+        # The read-only /src mount and the writable /work overlay are probed
+        # from inside the container. Marker files model a runtime that got the
+        # mount mode wrong.
+        "source_write": "writable" if marker("lie-readonly") else "denied:OSError",
+        "work_write": "denied:OSError" if marker("lie-readonly") else "writable",
+        "home_canary_read": "HOST-CANARY" if marker("lie-home") else "absent",
+        "ssh_socket": "present" if marker("lie-home") else "absent",
+        "docker_socket": "present" if marker("lie-home") else "absent",
         "root_write": "denied:OSError",
         "uid": 1000,
     }

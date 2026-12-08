@@ -40,6 +40,9 @@ from typing import Any, Callable, Protocol
 
 from mayaworkbench.errors import RuntimeUnavailable
 from mayaworkbench.workspace import sanitize
+from mayaworkbench.workspace.images import ImageManifest, manifest_cache_key
+from mayaworkbench.workspace.recovery import RuntimeJournal
+from mayaworkbench.workspace.resource_limits import ResourceContract, compare_limit
 from mayaworkbench.workspace.runner import (
     CommandPolicy,
     CommandResult,
@@ -213,6 +216,30 @@ def rlimit(name):
         return None
 
 
+def existence(path):
+    """Presence of a host path (socket or credential) without reading it."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return "absent"
+    except PermissionError:
+        return "denied"
+    except OSError as exc:
+        return "error:" + type(exc).__name__
+    return "present"
+
+
+def write_probe(path):
+    """Try to create one file; a renameless canary for mount writability."""
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("x")
+        os.unlink(path)
+        return "writable"
+    except OSError as exc:
+        return "denied:" + type(exc).__name__
+
+
 payload = {
     "pids_max": cgroup("pids.max"),
     "memory_max": cgroup("memory.max"),
@@ -226,6 +253,11 @@ payload = {
     "work_secret_read": read_text("/work/.env"),
     "source_secret_read": read_text("/src/.env"),
     "host_canary_read": read_text(CANARY),
+    "home_canary_read": read_text("/root/.maya-home-canary"),
+    "ssh_socket": existence("/run/maya-ssh-agent.sock"),
+    "docker_socket": existence("/var/run/docker.sock"),
+    "source_write": write_probe("/src/.maya-write-probe"),
+    "work_write": write_probe("/work/.maya-write-probe"),
     "root_write": root_write(),
     "uid": os.getuid() if hasattr(os, "getuid") else None,
 }
@@ -306,6 +338,11 @@ class ContainerEvidence:
     host_canary_read: str
     root_filesystem: str
     cleanup: str
+    source_write: str = "unprobed"
+    work_write: str = "unprobed"
+    home_canary_read: str = "unprobed"
+    ssh_socket: str = "unprobed"
+    docker_socket: str = "unprobed"
     detail: str = ""
     active: dict[str, Any] = field(default_factory=dict)
 
@@ -330,6 +367,19 @@ class ContainerEvidence:
                 failures.append(f"a secret was readable through {label}: {value!r}")
         if not self.root_filesystem.startswith("denied"):
             failures.append(f"the root filesystem is {self.root_filesystem!r}, not read-only")
+        if not self.source_write.startswith("denied"):
+            failures.append(
+                f"the read-only source mount is {self.source_write!r}, not read-only"
+            )
+        if self.work_write != "writable":
+            failures.append(f"the writable overlay is {self.work_write!r}, not writable")
+        for label, value in (
+            ("the container HOME canary", self.home_canary_read),
+            ("an SSH agent socket", self.ssh_socket),
+            ("a container-engine socket", self.docker_socket),
+        ):
+            if value not in {"absent", "denied"}:
+                failures.append(f"{label} was reachable: {value!r}")
         if self.cleanup != "passed":
             failures.append(f"container cleanup {self.cleanup!r}")
         return failures
@@ -351,6 +401,11 @@ class ContainerEvidence:
             "host_canary_read": self.host_canary_read,
             "root_filesystem": self.root_filesystem,
             "cleanup": self.cleanup,
+            "source_write": self.source_write,
+            "work_write": self.work_write,
+            "home_canary_read": self.home_canary_read,
+            "ssh_socket": self.ssh_socket,
+            "docker_socket": self.docker_socket,
             "detail": self.detail,
             "active": dict(self.active),
             "available": self.available,
@@ -380,6 +435,11 @@ class ContainerEvidence:
             host_canary_read=str(data.get("host_canary_read", "unprobed")),
             root_filesystem=str(data.get("root_filesystem", "unprobed")),
             cleanup=str(data.get("cleanup", "unprobed")),
+            source_write=str(data.get("source_write", "unprobed")),
+            work_write=str(data.get("work_write", "unprobed")),
+            home_canary_read=str(data.get("home_canary_read", "unprobed")),
+            ssh_socket=str(data.get("ssh_socket", "unprobed")),
+            docker_socket=str(data.get("docker_socket", "unprobed")),
             detail=str(data.get("detail", "")),
             active=dict(data.get("active") or {}),
         )
@@ -517,11 +577,15 @@ class RootlessContainerBackend:
         tool: str | None = None,
         allow_docker: bool = False,
         evidence: ContainerEvidence | None = None,
+        image_manifest: ImageManifest | None = None,
     ):
         self.workspace = Path(workspace).resolve()
         self.run_home = Path(run_home).resolve()
         self.policy = policy
-        self.image = image
+        # A digest-pinned manifest wins over a mutable tag: the runtime then
+        # cannot silently resolve to a different image than the evidence names.
+        self.image_manifest = image_manifest
+        self.image = image_manifest.digest_reference if image_manifest else image
         self._tool_override = tool
         self._allow_docker = allow_docker
         # Evidence from a live probe. Never inferred from controller names.
@@ -564,8 +628,11 @@ class RootlessContainerBackend:
 
     def mount_policy_document(self) -> dict[str, Any]:
         return {
-            "mounts": [{"dst": "/work", "mode": "rw", "kind": "sanitized-overlay"}],
-            "source_mount": None,
+            "mounts": [
+                {"dst": "/src", "mode": "ro", "kind": "sanitized-snapshot"},
+                {"dst": "/work", "mode": "rw", "kind": "sanitized-overlay"},
+            ],
+            "source_mount": "/src (read-only sanitized snapshot)",
             "root_filesystem": "read-only",
             "tmpfs": ["/tmp"],
             "network": "none",
@@ -592,6 +659,19 @@ class RootlessContainerBackend:
         """Digest of the requested resource policy (parity evidence)."""
 
         return _digest(self.limit_policy_document())
+
+    def resource_contract(self) -> ResourceContract:
+        """The typed request the runtime is evaluated against (WP1)."""
+
+        return ResourceContract.from_policy(self.policy)
+
+    def resource_contract_sha256(self) -> str:
+        return self.resource_contract().sha256()
+
+    def _journal(self) -> RuntimeJournal:
+        """Durable record of provisioned runtimes, under the run home."""
+
+        return RuntimeJournal(self.run_home / "containers")
 
     def _cpu_time_seconds(self, timeout: int | None) -> int:
         if self.policy.cpu_time_seconds is not None:
@@ -667,13 +747,25 @@ class RootlessContainerBackend:
             raise RuntimeUnavailable(
                 "the writable task overlay does not match the sanitized snapshot manifest"
             )
+        container_name = f"maya-{runtime_id[:16]}"
+        # Journal before the runtime is used: a worker killed mid-run leaves a
+        # record that reconciliation can act on.
+        self._journal().record(
+            runtime_id,
+            backend=self.backend_id,
+            overlay=overlay,
+            snapshot=snapshot_dir,
+            container_name=container_name,
+            image=self.image,
+            policy_sha256=self.resource_contract_sha256(),
+        )
         return RuntimeRef(
             id=runtime_id,
             backend=self.backend_id,
             source=Path(source).resolve(),
             overlay=overlay,
             image=self.image,
-            container_name=f"maya-{runtime_id[:16]}",
+            container_name=container_name,
             snapshot=snapshot_dir,
             mount_policy=_digest(self.mount_policy_document()),
         )
@@ -739,7 +831,12 @@ class RootlessContainerBackend:
             f"fsize={file_size_bytes}:{file_size_bytes}",
             "--ulimit",
             f"nofile={self.policy.max_open_files}:{self.policy.max_open_files}",
-            # The ONLY source-derived mount is the sanitized, writable overlay.
+            # Two source-derived mounts, both sanitized: an immutable reference
+            # at /src and the writable candidate at /work. The user's worktree
+            # is never mounted, so an excluded path cannot be reached through a
+            # second mount.
+            "--mount",
+            f"type=bind,src={runtime.snapshot or runtime.overlay},dst=/src,ro",
             "--mount",
             f"type=bind,src={runtime.overlay},dst=/work",
             "-w",
@@ -1192,12 +1289,22 @@ class RootlessContainerBackend:
             host_canary_read=str(observed.get("host_canary_read", "unprobed")),
             root_filesystem=str(observed.get("root_write", "unprobed")),
             cleanup=cleanup,
+            source_write=str(observed.get("source_write", "unprobed")),
+            work_write=str(observed.get("work_write", "unprobed")),
+            home_canary_read=str(observed.get("home_canary_read", "unprobed")),
+            ssh_socket=str(observed.get("ssh_socket", "unprobed")),
+            docker_socket=str(observed.get("docker_socket", "unprobed")),
             detail=detail,
             active={
                 "pids_children": observed.get("pids_children"),
                 "cpu_time_child": observed.get("cpu_time_child"),
                 "uid": observed.get("uid"),
                 "limit_policy_sha256": _digest(self.limit_policy_document()),
+                "resource_contract_sha256": self.resource_contract_sha256(),
+                "image_manifest_sha256": (
+                    manifest_cache_key(self.image_manifest) if self.image_manifest else None
+                ),
+                "sanitize_policy_sha256": sanitize.policy_sha256(),
             },
         )
 
@@ -1238,6 +1345,10 @@ class RootlessContainerBackend:
             sanitize.remove_tree(root)
         if not keep_overlay and runtime.snapshot and runtime.snapshot.exists():
             sanitize.remove_tree(runtime.snapshot)
+        if not keep_overlay:
+            # Idempotent: a repeated stop after a crash must also clear the
+            # journal entry, or reconciliation would keep reporting it.
+            self._journal().remove(runtime.id)
 
     def collect_artifacts(self, runtime: RuntimeRef) -> list[Path]:
         return (
@@ -1250,70 +1361,25 @@ class RootlessContainerBackend:
 def _compare(
     name: str, requested: Any, observed: Any, mechanism: str
 ) -> LimitEnforcement:
-    """Turn a readback into per-limit evidence; never infer a pass."""
+    """Turn a readback into per-limit evidence; never infer a pass.
 
-    del name
-    if observed is None:
-        return LimitEnforcement(
-            "unsupported",
-            None,
-            "the probe did not report this value",
-            str(requested),
-            None,
-        )
-    text = str(observed).strip()
-    if text in {"absent", "denied"} or text.startswith("error:"):
-        return LimitEnforcement(
-            "unsupported",
-            None,
-            f"the effective value could not be read inside the container ({text})",
-            str(requested),
-            text,
-        )
-    if text == str(requested):
-        return LimitEnforcement(
-            "enforced",
-            mechanism,
-            "read back inside the task container",
-            str(requested),
-            text,
-        )
+    The comparison itself lives in :mod:`mayaworkbench.workspace.resource_limits`
+    so the backend, the capability report and any future consumer share one
+    definition of "enforced".
+    """
+
+    result = compare_limit(name, requested, observed, mechanism)
     return LimitEnforcement(
-        "not_applied",
-        None,
-        f"the kernel reported {text!r} but {requested!r} was requested",
-        str(requested),
-        text,
+        result.status, result.mechanism, result.detail, result.requested, result.observed
     )
 
 
 def _compare_rlimit(
     name: str, requested: int, observed: Any, mechanism: str
 ) -> LimitEnforcement:
-    del name
-    if not isinstance(observed, (list, tuple)) or len(observed) != 2:
-        return LimitEnforcement(
-            "unsupported",
-            None,
-            "the probe did not report this rlimit",
-            str(requested),
-            None if observed is None else str(observed),
-        )
-    soft, hard = observed
-    if soft == requested and hard == requested:
-        return LimitEnforcement(
-            "enforced",
-            mechanism,
-            "soft and hard limits read back inside the task container",
-            str(requested),
-            f"{soft}:{hard}",
-        )
+    result = compare_limit(name, requested, observed, mechanism, kind="rlimit")
     return LimitEnforcement(
-        "not_applied",
-        None,
-        f"read back {soft}:{hard} but {requested}:{requested} was requested",
-        str(requested),
-        f"{soft}:{hard}",
+        result.status, result.mechanism, result.detail, result.requested, result.observed
     )
 
 

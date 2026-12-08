@@ -206,6 +206,27 @@ class ProjectMemoryError(MayaError):
     code = "MEMORY_ERROR"
 
 
+class GraphNotBuiltError(MayaError):
+    """The world model has no ingestion record for the requested snapshot.
+
+    Fail closed: an empty graph is not evidence that nothing depends on a file.
+    """
+
+    code = "GRAPH_NOT_BUILT"
+    exit_code = 3
+
+
+class GraphStaleError(MayaError):
+    """The world model describes an older state of its sources.
+
+    Serving stale edges as current would turn a derived projection into a
+    confident lie, so queries refuse instead of degrading quietly.
+    """
+
+    code = "GRAPH_STALE"
+    exit_code = 3
+
+
 class BudgetError(MayaError):
     """A task budget (time, tokens, cost, steps or output) was exhausted."""
 

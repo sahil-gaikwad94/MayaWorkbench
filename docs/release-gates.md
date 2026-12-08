@@ -17,6 +17,27 @@ meaning of a **skip**.
 > The deterministic and adversarial gates below are the only ones with local
 > evidence in this environment.
 
+## 2026-12-08 — WP0/WP1 gate table (current)
+
+Roadmap: `MayaWorkbench_Next_Stage_Product_and_Implementation_Roadmap.md`
+section 15. Every gate below has a reproducible command and an expected
+artifact. The older gate summary that follows is retained as history for the
+live harness semantics.
+
+| Gate | Command | Expected artifact | A pass licenses | A skip means |
+|---|---|---|---|---|
+| Compile | `python -m compileall -q src` | exit 0 | The source compiles | Not applicable |
+| Layered deterministic matrix | `python tools/test_matrix.py --junit-dir artifacts/junit --summary-out artifacts/test-matrix.json` | JUnit per file + summary JSON with counts and skip reasons | The declared layers ran at the recorded count | Recorded with its reason; fails the run unless declared in `EXPECTED_SKIPS` |
+| CLI smoke on a clean home | `maya --home "$TMP/maya" init`, `maya --json runner doctor`, `maya --json runner matrix` | `capabilities.json`, `matrix.json` | First-run and capability reporting work without a pre-existing home | Not applicable |
+| Capability matrix | `maya --json runner matrix` | Rows with exactly one of `LIVE_VERIFIED`/`SHIPPED_UNVERIFIED`/`PARTIAL`/`SPEC_ONLY`/`NOT_STARTED`, each with source and tests | The matrix is derived from registrations and live probes | An unavailable boundary appears as `PARTIAL`, never verified |
+| Runtime recovery | `maya runner recover --json` | `checked/recovered/failed/skipped` per journal root | Every journalled runtime was stopped and its trees removed | Not applicable; `failed` exits non-zero |
+| Worker crash/restart/cancel | `pytest tests/test_task_workflow.py -k "restarted or crash or cancel" tests/test_concurrency.py` | exit 0 | A settled run is not re-executed; a crash settles the run; a lease cannot be stolen | Not applicable |
+| Runtime evidence attestation | `MAYA_SIGNING_KEY=… pytest tests/test_runtime_lifecycle.py -k attestation` | exit 0 | HMAC-signed probe evidence with fingerprint staleness and expiry | Without a key the record is `UNATTESTED` (readable, not verified) |
+| Image manifest + service lifecycle | `pytest tests/test_runtime_lifecycle.py -k "image or service"` | exit 0 | Manifests validate, builds are refused on the host, services health-gate and stop | No live image build or container service on this host (`PARTIAL`) |
+| OCI live | `MAYA_OCI_LIVE=1 MAYA_OCI_SMOKE=1 pytest -m oci tests/integration/test_container_escape_live.py -rs` | `artifacts/junit/oci-live.xml`, `artifacts/oci-capabilities.json` | The real rootless boundary was exercised | **No isolation claim is licensed** |
+| Playwright UI smoke | `pip install playwright && playwright install chromium && pytest tests/test_workbench_ui.py -rs` | `artifacts/junit/…` | DOM-free assertions hold; a browser render was verified only when it runs | No visual claim. This host cannot launch the bundled Chromium (missing `libglib-2.0.so.0`, no root) |
+| Live model | `MAYA_LIVE_MODEL=1 MAYA_MODEL_API_KEY=… MAYA_LIVE_SPEND_CAP_USD=0.10 pytest -m live_model tests/integration/test_model_live.py -rs` | model-live JUnit | Schema-valid output and declared tool calls from a real provider | No provider-quality claim |
+
 ## Gate summary
 
 | Gate | Command | Required environment | Pass licenses | Skip means |

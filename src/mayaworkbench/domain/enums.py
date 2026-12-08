@@ -96,6 +96,103 @@ class EdgeConfidence(StrEnum):
     LOW = "LOW"
 
 
+class GraphNodeType(StrEnum):
+    """Node kinds of the engineering world model (WP2).
+
+    The world model is a *projection*: every node names the system of record it
+    was derived from, so a graph query never becomes a second source of truth.
+    """
+
+    FILE = "FILE"
+    TEST = "TEST"
+    CONFIG = "CONFIG"
+    DOCUMENT = "DOCUMENT"
+    SYMBOL = "SYMBOL"
+    CLAIM = "CLAIM"
+    CLAIM_MAPPING = "CLAIM_MAPPING"
+    EXPERIMENT = "EXPERIMENT"
+    EXPERIMENT_RUN = "EXPERIMENT_RUN"
+    DATASET = "DATASET"
+    METRIC = "METRIC"
+    TASK = "TASK"
+    PATCH = "PATCH"
+    COMMIT = "COMMIT"
+    EVIDENCE = "EVIDENCE"
+
+
+class GraphRelation(StrEnum):
+    """Edge kinds of the engineering world model.
+
+    ``TESTS`` and ``CONFIGURES`` are only ever emitted from an observed
+    dependency (a resolved import or call), never guessed from a filename.
+    """
+
+    DEFINES = "DEFINES"
+    IMPORTS = "IMPORTS"
+    CALLS = "CALLS"
+    INHERITS = "INHERITS"
+    DECORATES = "DECORATES"
+    TESTS = "TESTS"
+    CONFIGURES = "CONFIGURES"
+    CITES = "CITES"
+    DERIVED_FROM = "DERIVED_FROM"
+    IMPLEMENTS = "IMPLEMENTS"
+    VALIDATES = "VALIDATES"
+    HAS_RUN = "HAS_RUN"
+    MEASURED = "MEASURED"
+    USES_DATASET = "USES_DATASET"
+    PRODUCED = "PRODUCED"
+    CHANGES = "CHANGES"
+    RUNS_FOR = "RUNS_FOR"
+    AT_COMMIT = "AT_COMMIT"
+
+
+class GraphProvenance(StrEnum):
+    """Which system produced a node or edge.
+
+    ``INDEX_HEURISTIC`` is the fail-safe value: an unknown index provenance is
+    downgraded to it (and its confidence capped at LOW) rather than trusted.
+    """
+
+    INDEX_AST = "INDEX_AST"
+    INDEX_CST = "INDEX_CST"
+    INDEX_HEURISTIC = "INDEX_HEURISTIC"
+    LSP = "LSP"
+    RESEARCH = "RESEARCH"
+    EXPERIMENT = "EXPERIMENT"
+    TASK = "TASK"
+    GIT = "GIT"
+    DECLARED = "DECLARED"
+
+
+class GraphProjection(StrEnum):
+    """The independent ingestion unit a row belongs to.
+
+    Projections are refreshed separately, so a research update never has to
+    rebuild the code graph and vice versa.
+    """
+
+    INDEX = "INDEX"
+    RESEARCH = "RESEARCH"
+    EXPERIMENT = "EXPERIMENT"
+    TASK = "TASK"
+
+
+class GraphFreshness(StrEnum):
+    """Whether stored graph rows still describe the current sources."""
+
+    CURRENT = "CURRENT"
+    STALE = "STALE"
+    MISSING = "MISSING"
+
+
+class GraphDirection(StrEnum):
+    """Which way a traversal walks an edge."""
+
+    DEPENDENTS = "DEPENDENTS"
+    DEPENDENCIES = "DEPENDENCIES"
+
+
 class IssueKind(StrEnum):
     EXCLUDED_DIRECTORY = "EXCLUDED_DIRECTORY"
     EXCLUDED_GLOB = "EXCLUDED_GLOB"
@@ -1088,6 +1185,12 @@ __all__ = [
     "ExecutionTrust",
     "ToolCapability",
     "RelationSource",
+    "GraphNodeType",
+    "GraphRelation",
+    "GraphProvenance",
+    "GraphProjection",
+    "GraphFreshness",
+    "GraphDirection",
     "ResourceKind",
     "WorkspaceSessionState",
     "EvidenceStatus",

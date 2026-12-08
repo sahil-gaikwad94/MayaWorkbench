@@ -12,7 +12,7 @@ allowed to claim.
 
 <p>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white">
-  <img alt="1033 tests passing" src="https://img.shields.io/badge/tests-1033%20passed-brightgreen">
+  <img alt="1091 tests passing" src="https://img.shields.io/badge/tests-1091%20passed-brightgreen">
   <img alt="One runtime dependency" src="https://img.shields.io/badge/runtime%20deps-1%20%C2%B7%20pydantic-blue">
   <img alt="Alpha" src="https://img.shields.io/badge/status-alpha-orange">
   <img alt="Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-lightgrey">
@@ -686,13 +686,15 @@ failed reindex leaves the previous index intact, invalid citations withhold the
 answer, `LOCAL_ONLY` refuses remote model calls, and a failed check cannot be
 talked into a pass.
 
-**Latest recorded full suite (2026-12-06):** 1040 collected, 1033 passed, 7
-skipped, 0 failed, 0 errors. The seven skips are three opt-in OCI probes
-(`MAYA_OCI_LIVE` unset), three opt-in live-model probes (`MAYA_LIVE_MODEL` unset)
-and one Playwright-gated browser smoke test. A skip never counts as a pass. The
-suite was run in two batches on a host whose `/tmp` is 9p and whose `/dev/shm` is
-`noexec`; that split is documented in
-[the test matrix](docs/test-matrix.md#2026-12-06-end-to-end-product-pass).
+**Latest recorded full suite (2026-12-08, WP0 layered matrix):** 1098 collected,
+1091 passed, 0 failed, 0 errors and 7 recorded skips across 105 test files. The
+layers were run by `python tools/test_matrix.py` (one pytest process and one JUnit
+report per file) on a host with a local `/dev/shm` and a 9p `/tmp`; the split and
+every skip reason are in [the test matrix](docs/test-matrix.md#2026-12-08--current-record-wp0-layered-matrix).
+The seven skips are one Playwright browser render (Playwright not installed) and
+six opt-in harness probes (three OCI, three live model). A skip never counts as a
+pass, and the matrix runner fails on a skip it did not declare in
+`EXPECTED_SKIPS`. Run `maya runner matrix` for the current capability truth.
 
 ## License
 

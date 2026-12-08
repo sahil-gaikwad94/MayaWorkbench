@@ -191,6 +191,7 @@ def test_gateway_reports_unavailable_sessions_as_a_typed_refusal(
     result = gateway.invoke(
         "open_session",
         {"argv": ["python", "-c", "print('x')"], "timeout_seconds": 10},
+        caller_key="open-unavailable",
     )
     assert result.status == ToolCallStatus.BLOCKED
     assert "no container-owned sessions" in result.summary
@@ -226,6 +227,7 @@ def test_gateway_session_tools_are_capability_gated(services, indexed, tmp_path)
     blocked = gateway.invoke(
         "open_session",
         {"argv": ["python", "-c", "print('x')"], "timeout_seconds": 10},
+        caller_key="open-blocked",
     )
     assert blocked.status == ToolCallStatus.BLOCKED
     assert "process.session" in blocked.summary
@@ -234,6 +236,7 @@ def test_gateway_session_tools_are_capability_gated(services, indexed, tmp_path)
     opened = gateway.invoke(
         "open_session",
         {"argv": ["python", "-u", "-c", "print('session-ok')"], "timeout_seconds": 10},
+        caller_key="open-1",
     )
     assert opened.status == ToolCallStatus.SUCCEEDED, opened.error
     session_id = opened.data["session_id"]
@@ -244,6 +247,8 @@ def test_gateway_session_tools_are_capability_gated(services, indexed, tmp_path)
     status = gateway.invoke("session_status", {"session_id": session_id})
     assert status.status == ToolCallStatus.SUCCEEDED
     stopped = gateway.invoke(
-        "stop_session", {"session_id": session_id, "reason": "test complete"}
+        "stop_session",
+        {"session_id": session_id, "reason": "test complete"},
+        caller_key="stop-1",
     )
     assert stopped.status == ToolCallStatus.SUCCEEDED

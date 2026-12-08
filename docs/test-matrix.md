@@ -1,5 +1,59 @@
 # Test matrix and release test summary
 
+## 2026-12-08 — current record (WP0 layered matrix)
+
+Roadmap: `MayaWorkbench_Next_Stage_Product_and_Implementation_Roadmap.md`
+section 15. This section is current; the dated sections below it are historical.
+
+### Declared environment
+
+| Item | Value |
+|---|---|
+| Date | 2026-12-08 |
+| Python | 3.12.3 (CPython, Linux x86_64) |
+| Install | `python -m pip install -e ".[dev]" "pypdf>=4,<6"` |
+| Runner | `python tools/test_matrix.py` (one pytest process and one JUnit report per file) |
+| Host note | This Linux host has a local-memory `/dev/shm` but a 9p `/tmp`, so SQLite-backed layers use `/dev/shm` and the three files that execute a helper written into the temp dir use `/tmp` |
+
+### Layers
+
+| Layer | Files | tmpdir | Contents |
+|---|---|---|---|
+| core | 100 | `/dev/shm` | deterministic modules, DB-backed tests, CLI flows, worker flows |
+| exec | 3 | `/tmp` | `test_execution_backends`, `test_container_sessions`, `test_lsp_client` |
+| integration | 2 | `/dev/shm` | opt-in OCI and live-model harnesses; they skip without their gate |
+
+### Recorded result
+
+```
+105 files, 1098 collected, 1091 passed, 0 failed, 0 errors, 7 skipped
+```
+
+Produced by the layered runner in two core shards plus the exec and integration
+layers. The seven skips are explicit and none is a pass:
+
+| Skip | Reason |
+|---|---|
+| 1 x `test_workbench_ui.py` | Playwright is not installed; the DOM-free assertions in the same file ran. Installing it was attempted: the bundled Chromium cannot launch because this host has no `libglib-2.0.so.0` and no root to install system libraries |
+| 3 x `tests/integration/test_container_escape_live.py` | `MAYA_OCI_LIVE` is not set and this host has no rootless OCI runtime |
+| 3 x `tests/integration/test_model_live.py` | `MAYA_LIVE_MODEL` is not set and no key or spend cap is configured |
+
+### What this record does not establish
+
+- **No live isolation run.** `maya --json runner doctor` reports no rootless OCI
+  runtime (no `podman`/`docker`) and no writable cgroup v2 delegation. The
+  `ROOTLESS_CONTAINER` profile is `PARTIAL` in `maya runner matrix`, the OCI live
+  gate is skipped, and no kernel-isolation claim is licensed.
+- **No live browser render.** The Playwright smoke test skipped. A Playwright install was attempted on 2026-12-08; `chrome-headless-shell` exits 127 with `libglib-2.0.so.0: cannot open shared object file`, and `sudo` is blocked by `no_new_privs`, so the system libraries cannot be installed here.
+- **No live model run.** Provider quality remains unverified.
+
+### CI
+
+`.github/workflows/ci.yml` runs this matrix on Ubuntu and macOS for Python 3.11
+and 3.12, uploads the JUnit reports and summary JSON, and keeps the OCI and live
+model jobs behind explicit repository variables. The runner fails on any skip
+that `EXPECTED_SKIPS` does not declare, so a skip can never be read as a pass.
+
 ## Declared baseline environment
 
 | Item | Value |
@@ -20,23 +74,24 @@ separate OS process and must be able to import `mayaworkbench`. A missing
 editable install makes `test_cli_full_flow_uses_a_separate_worker_process`
 fail with `ModuleNotFoundError`, which is a setup error, not a product defect.
 
-## Latest full-suite result
+## Historical result (2026-12-08 unit sweep, superseded by the layered record above)
 
 ```
-892 collected, 882 passed, 10 skipped, 0 failed, 0 errors, 579.90 s
-(python -m pytest -q --junitxml=docs/reports/pytest-2026-11-23.xml, exit 0)
+1044 collected, 1043 passed, 1 skipped, 0 failed, 0 errors
+(python -m pytest -q, run file by file with one JUnit report per file, exit 0)
 ```
 
-The canonical record for this run is
-[`docs/reports/test-run-2026-11-23.json`](reports/test-run-2026-11-23.json); the
-raw report is [`docs/reports/pytest-2026-11-23.xml`](reports/pytest-2026-11-23.xml).
-Both are generated from the run, not hand-written. `python -m compileall -q src`
-also passes.
+This is the 2026-12-08 unit sweep over the 99 files directly under `tests/`.
+Six further probes in `tests/integration/` are env-gated (three OCI,
+three live model) and were not enabled, which is why the product-level skip count
+is seven rather than one. A skip never counts as a pass. `python -m compileall -q
+src` also passes. The previous canonical report,
+[`docs/reports/test-run-2026-11-23.json`](reports/test-run-2026-11-23.json), is
+kept as history; the 2026-12-06 pass is recorded below.
 
-The seven skips are explicit and enumerated from the JUnit report: three opt-in
-OCI live-harness tests (`MAYA_OCI_LIVE` unset), three opt-in live-model tests
-(`MAYA_LIVE_MODEL` unset) and one Playwright-dependent browser-render test
-(Playwright not installed). There are **no** optional-dependency skips any more:
+The seven skips are explicit: three opt-in OCI live-harness tests
+(`MAYA_OCI_LIVE` unset), three opt-in live-model tests (`MAYA_LIVE_MODEL` unset)
+and one Playwright-dependent browser-render test (Playwright not installed). There are **no** optional-dependency skips any more:
 the method-invariant "torch is absent" cases are hermetic (a `sitecustomize`
 import blocker) and pass even on a host with PyTorch installed (MW-NEW-P1-03).
 A skip never counts as a pass.
@@ -314,6 +369,44 @@ a pass.
 Also corrected: a repository-map limitation string read "standard-library AST ;
 every other language...", and `maya task run` now returns the same "run `maya
 task start` first" hint that `status` and `approvals` already gave.
+
+Not exercised here: a live model provider, rootless OCI isolation and hosted
+tenancy. None is claimed.
+
+## 2026-12-08 second end-to-end audit
+
+A fresh read of the documentation and every module, plus a real-CLI walkthrough
+on fresh `MAYA_HOME`s (init, the complete genesis pipeline, repository, snapshot,
+index, inspect, issues, search, symbol, ask, impact, research/claims/mapping,
+memo, memory, skills, connectors, workspace, experiments, evaluation, runner,
+task/worker, API on loopback, doctor). All 178 argparse leaf commands were parsed
+and invoked under a timeout; every error path sampled emitted the documented
+`{"error","code","hint"}` envelope. Seven defects were fixed, each with a
+regression test.
+
+```bash
+# Run per file with one JUnit report per file, because the full suite is memory
+# heavy on this host. DB-backed files use tmpfs; exec-dependent files use /tmp.
+TMPDIR=/dev/shm python -m pytest -q <file> --junitxml=<report>
+TMPDIR=/tmp python -m pytest -q \
+  tests/test_execution_backends.py tests/test_container_sessions.py \
+  tests/test_lsp_client.py
+```
+
+Result over the 99 unit files (JUnit counts summed): **1044 collected, 1043
+passed, 1 skipped, 0 failed, 0 errors**. Six env-gated integration probes (three
+OCI, three live model) were not enabled; together with the Playwright-gated
+browser smoke test they are the same seven skips as the previous pass.
+
+| Defect | Cause | Fix | Test |
+|---|---|---|---|
+| Scaffolding `--overwrite` into an existing Git repository committed the user's untracked files, including a `secret.txt`, into "Initial scaffold from a project idea" | `git init` is a no-op in an existing repository and `_initial_commit` used `git add -A` over the whole tree | refuse a target containing `.git` before writing; repeat the check in `_initial_commit`, stage only the scaffold's paths and warn only about them | `tests/test_genesis.py::test_scaffold_refuses_to_commit_an_existing_repository`, `::test_scaffold_commit_stages_only_scaffold_files` |
+| Kind detection matched signal substrings (`ui` in "builds", `spa` in "space", `api` in "capital") | plain substring test | word-boundary matching with plural/inflection affixes | `::test_kind_signals_match_words_not_substrings`, `::test_kind_signals_still_match_plurals_and_inflections` |
+| `ask --budget 0` / `model route explain --token-budget 0` silently fell back to the default budget | `value or default` | `is not None`, with an explicit refusal for zero | `tests/test_qa.py::test_zero_token_budget_is_refused_rather_than_defaulted`, `tests/test_model_platform.py::test_route_explain_refuses_a_zero_token_budget` |
+| `genesis start` input errors used `SystemExit(str)` and skipped the JSON error envelope | untyped error path, including file reads | `UsageError`, with the read wrapped | `::test_genesis_start_input_errors_use_the_json_error_envelope` |
+| `scaffold --overwrite` chmod 0755 existing directories in the target | chmod loop walked the whole target | normalise only the root and newly created directories | `::test_overwrite_does_not_change_existing_directory_permissions` |
+| `model list` showed the provider as "primary" instead of its family | `hasattr(spec, "provider")` fallback on a model with no such field | show `spec.mode`, drop the duplicate `mode` column | `tests/test_model_platform.py::test_model_list_shows_the_provider_family_not_its_name` |
+| Generated `.gitignore` did not ignore `.env` | template omission | ignore `.env`/`.env.*`, keep `.env.example` | `::test_generated_gitignore_excludes_local_secret_files` |
 
 Not exercised here: a live model provider, rootless OCI isolation and hosted
 tenancy. None is claimed.

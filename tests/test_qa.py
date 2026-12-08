@@ -36,6 +36,21 @@ def test_answer_with_verified_citation_is_accepted(indexed, virtual_model):
     assert "MODEL_INVOCATION_COMPLETED" in events
 
 
+def test_zero_token_budget_is_refused_rather_than_defaulted(indexed):
+    """An explicit --budget 0 must fail, not silently become the default.
+
+    The service used `budget or default`, so 0 was treated as "unspecified"
+    while 1 and negative values were correctly rejected.
+    """
+
+    from mayaworkbench.errors import UsageError
+
+    with pytest.raises(UsageError):
+        indexed.services.ask.ask(
+            indexed.snapshot.id, "Where is CausalAttention defined?", token_budget=0
+        )
+
+
 def test_unverifiable_citation_withholds_the_model_answer(indexed, virtual_model):
     virtual_model.mode = "invalid_path"
     result = indexed.services.ask.ask(indexed.snapshot.id, "Where is CausalAttention defined?")

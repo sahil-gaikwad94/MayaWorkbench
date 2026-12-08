@@ -639,6 +639,19 @@ class GenesisService:
         resolved_target = Path(target).expanduser()
         if str(resolved_target).strip() in _SENSITIVE_TARGETS:
             raise GenesisError(f"Refusing to scaffold into {resolved_target!s}")
+        # A scaffold owns the project's first commit. Scaffolding into an
+        # existing repository would `git init` (a no-op), then stage the tree,
+        # committing the user's existing work — including any secret file — as
+        # "Initial scaffold from a project idea". That is never what they asked
+        # for, so it is refused before a single byte is written.
+        if resolved_target.is_dir() and (resolved_target / ".git").exists():
+            raise GenesisError(
+                f"Refusing to scaffold into the existing Git repository {resolved_target}",
+                hint=(
+                    "Choose a new or empty directory. Genesis creates the project's first "
+                    "commit and must not commit existing work or history."
+                ),
+            )
 
         proposal: ScaffoldProposal | None = None
         try:
@@ -691,7 +704,9 @@ class GenesisService:
             proposal_artifact_id = artifact.id
 
         root = result.root
-        commit_sha, warnings = self._initial_commit(root)
+        commit_sha, warnings = self._initial_commit(
+            root, [item.path for item in result.files]
+        )
         scaffold = GenesisScaffold(
             id="gsc_" + new_ulid(),
             genesis_id=genesis.id,
@@ -823,8 +838,15 @@ class GenesisService:
             plan_markdown=plan_md,
         )
 
-    def _initial_commit(self, root: Path) -> tuple[str, list[str]]:
-        """Create the first commit with a pinned identity. Returns (sha, warnings)."""
+    def _initial_commit(
+        self, root: Path, scaffold_paths: list[str]
+    ) -> tuple[str, list[str]]:
+        """Create the first commit with a pinned identity. Returns (sha, warnings).
+
+        Only ``scaffold_paths`` are staged. ``git add -A`` would commit files
+        that predate the scaffold when ``--overwrite`` wrote into a non-empty
+        directory, silently mixing the user's work into the generated commit.
+        """
 
         warnings: list[str] = []
         env = {
@@ -847,6 +869,13 @@ class GenesisService:
                 timeout=120,
             )
 
+        if (root / ".git").exists():
+            # Defence in depth: the service refuses this earlier, but a direct
+            # caller must not be able to commit an existing history either.
+            raise GenesisError(
+                f"Refusing to create a first commit in the existing repository {root}",
+                hint="Scaffold into a new directory instead.",
+            )
         init = run("init", "-q", "-b", "main")
         if init.returncode != 0:
             # Older Git has no -b flag; retry and rename the branch explicitly.
@@ -858,7 +887,7 @@ class GenesisService:
                 f"git init failed in {root}: {init.stderr.strip()[:400]}",
                 hint="A scaffold needs Git to create the first commit.",
             )
-        added = run("add", "-A")
+        added = run("add", "--", *scaffold_paths)
         if added.returncode != 0:
             raise GenesisError(f"git add failed: {added.stderr.strip()[:400]}")
         committed = run("commit", "-q", "-m", "Initial scaffold from a project idea")
@@ -873,7 +902,7 @@ class GenesisService:
         sha = head.stdout.strip()
         if len(sha) != 40:
             raise GenesisError(f"git returned an unexpected commit id: {sha!r}")
-        if run("status", "--porcelain").stdout.strip():
+        if run("status", "--porcelain", "--", *scaffold_paths).stdout.strip():
             warnings.append("The scaffold commit is not clean; check generated file modes.")
         return sha, warnings
 

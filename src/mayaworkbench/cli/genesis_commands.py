@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from mayaworkbench.domain.enums import GenesisStatus, ScaffoldStrategy
+from mayaworkbench.errors import UsageError
 
 
 def _services(args: argparse.Namespace):  # type: ignore[no-untyped-def]
@@ -27,8 +28,17 @@ def _read_idea(args: argparse.Namespace) -> str:
     if getattr(args, "idea_file", None):
         path = Path(args.idea_file).expanduser()
         if not path.is_file():
-            raise SystemExit(f"idea file does not exist: {path}")
-        return path.read_text(encoding="utf-8")
+            raise UsageError(
+                f"idea file does not exist: {path}",
+                hint="Pass --from-file with an existing text file.",
+            )
+        try:
+            return path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise UsageError(
+                f"cannot read idea file {path}: {exc}",
+                hint="The file must be readable UTF-8 text.",
+            ) from exc
     if getattr(args, "idea", None):
         return args.idea
     # No argument: read a piped idea, but never block waiting on a terminal.
@@ -36,9 +46,12 @@ def _read_idea(args: argparse.Namespace) -> str:
         piped = sys.stdin.read()
         if piped.strip():
             return piped
-    raise SystemExit(
-        "Provide an idea as text, with --from-file <path>, or pipe it on stdin.\n"
-        'Example: maya genesis start "a CLI that renames photos by date"'
+    # A typed UsageError, not SystemExit: with the global --json flag the
+    # documented contract is a {"error", "code", "hint"} envelope and exit 2,
+    # which SystemExit bypassed with plain text and exit 1.
+    raise UsageError(
+        "Provide an idea as text, with --from-file <path>, or pipe it on stdin.",
+        hint='Example: maya genesis start "a CLI that renames photos by date"',
     )
 
 

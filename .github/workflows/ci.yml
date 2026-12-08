@@ -1,0 +1,143 @@
+name: ci
+
+# WP0 release gates. The deterministic matrix is mandatory; the live OCI and
+# live-model jobs are opt-in and never run implicitly, because a skip there is
+# not a pass. Every step uploads the JUnit reports the summary was derived from.
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deterministic:
+    name: deterministic (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install
+        run: python -m pip install -e ".[dev]" "pypdf>=4,<6"
+      - name: Compile
+        run: python -m compileall -q src
+      - name: CLI smoke on a clean home
+        run: |
+          python -m mayaworkbench.cli.main --home "$RUNNER_TEMP/maya-home" init
+          python -m mayaworkbench.cli.main --home "$RUNNER_TEMP/maya-home" --json runner doctor > "$RUNNER_TEMP/capabilities.json"
+          python -m mayaworkbench.cli.main --home "$RUNNER_TEMP/maya-home" --json runner matrix > "$RUNNER_TEMP/matrix.json"
+      - name: Layered test matrix
+        run: |
+          python tools/test_matrix.py \
+            --junit-dir artifacts/junit \
+            --summary-out artifacts/test-matrix.json
+      - name: Upload test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence-${{ matrix.os }}-py${{ matrix.python }}
+          path: |
+            artifacts/junit
+            artifacts/test-matrix.json
+            ${{ runner.temp }}/capabilities.json
+            ${{ runner.temp }}/matrix.json
+          if-no-files-found: error
+
+  integration-gated:
+    name: integration harnesses (gated)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m pip install -e ".[dev]" "pypdf>=4,<6"
+      - name: Collect the gated harnesses
+        # A skip here is recorded and reported; it is never converted to a pass.
+        run: python -m pytest -q -rs tests/integration --junitxml=artifacts/junit/integration.xml
+      - name: Upload gated harness report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-gated
+          path: artifacts/junit/integration.xml
+          if-no-files-found: error
+
+  oci-live:
+    name: OCI isolation (opt-in)
+    if: vars.MAYA_OCI_LIVE == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m pip install -e ".[dev]" "pypdf>=4,<6"
+      - name: Rootless runtime prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+          podman info --format '{{.Host.Security.Rootless}}'
+      - name: Live isolation probe
+        env:
+          MAYA_OCI_LIVE: "1"
+          MAYA_OCI_SMOKE: "1"
+        run: |
+          python -m pytest -q -rs -m oci tests/integration/test_container_escape_live.py \
+            --junitxml=artifacts/junit/oci-live.xml
+      - name: Capability evidence
+        run: python -m mayaworkbench.cli.main --json runner doctor > artifacts/oci-capabilities.json
+      - name: Upload OCI evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oci-live
+          path: artifacts
+          if-no-files-found: error
+
+  model-live:
+    name: live model (opt-in)
+    if: vars.MAYA_LIVE_MODEL == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m pip install -e ".[dev]" "pypdf>=4,<6"
+      - name: Live model harness
+        env:
+          MAYA_LIVE_MODEL: "1"
+          MAYA_MODEL_API_KEY: ${{ secrets.MAYA_MODEL_API_KEY }}
+          MAYA_LIVE_SPEND_CAP_USD: "0.10"
+        run: |
+          python -m pytest -q -rs -m live_model tests/integration/test_model_live.py \
+            --junitxml=artifacts/junit/model-live.xml
+      - name: Upload model evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-live
+          path: artifacts/junit/model-live.xml
+          if-no-files-found: error

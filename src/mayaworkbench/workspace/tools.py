@@ -9,7 +9,11 @@ The agent never receives arbitrary authority. Each invocation:
    matches the contract and plan;
 5. for commands, requires a consumed ``COMMAND_EXECUTION`` approval whose spec
    hash matches the run's command policy, then passes the runner's allowlist;
-6. is audited with redacted arguments and a content-addressed output artifact.
+6. is audited with redacted arguments and a content-addressed output artifact;
+7. for tools whose contract declares ``CALLER_KEY_REQUIRED``, a missing
+   caller key is a caller error and a repeated call with the same tool and
+   caller key (and the same arguments) replays the recorded result
+   instead of re-executing the tool.
 
 Tool output is untrusted data. Nothing in a file, command output or model
 observation can grant permissions; approvals are durable records checked here.
@@ -24,7 +28,7 @@ import re
 import shutil
 import stat
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal
 
@@ -61,6 +65,7 @@ from mayaworkbench.workspace.policy import (
     normalize_rel,
 )
 from mayaworkbench.workspace.runner import CommandPolicy, CommandResult, CommandRunner
+from mayaworkbench.workspace.tool_contracts import TOOL_CONTRACTS
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from mayaworkbench.tasks.inloop import DeclaredCheckRunner
@@ -338,6 +343,7 @@ class ToolResult:
     exit_code: int | None = None
     duration_ms: int = 0
     error: str | None = None
+    replayed: bool = False
 
     def observation(self) -> str:
         payload = {
@@ -401,39 +407,53 @@ class ToolGateway:
         self.symbol_lookup = symbol_lookup
         self.read_only_profile = read_only_profile
         self._cancelled = False
+        # Idempotent replay index: (tool, caller_key) -> (arguments_sha256, result).
+        self._idempotent: dict[tuple[str, str], tuple[str, ToolResult]] = {}
 
     # ------------------------------------------------------------------ public
-    def invoke(self, tool: str, arguments: dict[str, Any]) -> ToolResult:
-        if tool not in {
-            "read_file",
-            "list_files",
-            "search_text",
-            "apply_patch",
-            "write_file",
-            "delete_file",
-            "git_status",
-            "git_diff",
-            "git_history",
-            "run_command",
-            "run_check",
-            "find_symbol",
-            "open_session",
-            "stream_session",
-            "send_input",
-            "stop_session",
-            "session_status",
-            "session_replay",
-            "api_request",
-            "db_query",
-            "env_detect",
-            "logs_read",
-            "notebook_inspect",
-            "skill_list",
-            "skill_run",
-        }:
+    def invoke(
+        self, tool: str, arguments: dict[str, Any], caller_key: str | None = None
+    ) -> ToolResult:
+        if tool not in TOOL_CONTRACTS:
             raise ToolError(f"unknown tool: {tool}")
+        contract = TOOL_CONTRACTS[tool]
+        requires_caller_key = contract["idempotency"] == "CALLER_KEY_REQUIRED"
+        if requires_caller_key and not caller_key:
+            raise ToolError(
+                f"tool {tool!r} requires a caller key: its contract declares "
+                "idempotency CALLER_KEY_REQUIRED"
+            )
         parsed = self._parse(tool, arguments)
+        arguments_sha256 = hashlib.sha256(
+            json.dumps(parsed, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
         auditor = self._audit_arguments(tool, parsed)
+        if requires_caller_key and caller_key is not None:
+            recorded = self._idempotent.get((tool, caller_key))
+            if recorded is not None:
+                recorded_sha256, recorded_result = recorded
+                if recorded_sha256 != arguments_sha256:
+                    raise ToolError(
+                        f"caller key {caller_key!r} is already bound to tool "
+                        f"{tool!r} with different arguments"
+                    )
+                # Duplicate call: return the recorded result without
+                # re-executing the tool.
+                replay = replace(recorded_result, replayed=True)
+                self._event(
+                    EventType.TOOL_INVOKED,
+                    payload={
+                        "tool": tool,
+                        "call_id": replay.call_id,
+                        "status": "REPLAY",
+                        "caller_key": caller_key,
+                        "note": (
+                            "duplicate call returned the recorded result "
+                            "without re-execution"
+                        ),
+                    },
+                )
+                return replay
         call = ToolCall(
             id="tool_" + new_ulid(),
             run_id=self.run.id,
@@ -441,9 +461,7 @@ class ToolGateway:
             project_id=self.run.project_id,
             tool_name=tool,
             arguments=auditor,
-            arguments_sha256=hashlib.sha256(
-                json.dumps(parsed, sort_keys=True, ensure_ascii=False).encode("utf-8")
-            ).hexdigest(),
+            arguments_sha256=arguments_sha256,
             status=ToolCallStatus.STARTED,
         )
         self.calls.create(call)
@@ -505,6 +523,8 @@ class ToolGateway:
                 "error": result.error,
             },
         )
+        if requires_caller_key and caller_key is not None:
+            self._idempotent[(tool, caller_key)] = (arguments_sha256, result)
         return result
 
     # --------------------------------------------------------------- validation

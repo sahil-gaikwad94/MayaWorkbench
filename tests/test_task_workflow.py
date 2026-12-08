@@ -253,6 +253,55 @@ def test_pause_then_resume_continues_the_same_run(services, indexed, task_model)
     assert resumed.tool_call_count == 1
 
 
+def test_a_restarted_worker_does_not_repeat_a_settled_run(services, indexed, task_model):
+    """WP0: a kill after a durable boundary must not re-execute completed work."""
+    task, _ = make_task(services, indexed)
+    result = start_and_approve(
+        services, task, task_model, actions=[read_utils(), finish_action()]
+    )
+    services.task_service.prepare_execution(result.run.id)
+    assert Worker(services).run(once=True, run_id=result.run.id) == 0
+    settled = services.runs.get(result.run.id)
+    calls = len(services.calls.list_by_run(settled.id))
+    events = services.events.count()
+
+    # A fresh worker process claims nothing: no duplicate tool call, no event.
+    assert Worker(services).run(once=True, run_id=settled.id) == 0
+    restarted = services.runs.get(settled.id)
+    assert restarted.state == settled.state
+    assert restarted.tool_call_count == settled.tool_call_count
+    assert len(services.calls.list_by_run(restarted.id)) == calls
+    assert services.events.count() == events
+
+
+def test_a_worker_crash_settles_the_run_instead_of_leaving_it_running(
+    services, indexed, task_model, monkeypatch
+):
+    """WP0: a crash at a durable boundary is recorded, not a silent stall."""
+    task, _ = make_task(services, indexed)
+    result = start_and_approve(
+        services, task, task_model, actions=[read_utils(), finish_action()]
+    )
+    services.task_service.prepare_execution(result.run.id)
+
+    def explode(self, job):  # type: ignore[no-untyped-def]
+        raise RuntimeError("simulated worker crash")
+
+    monkeypatch.setattr(Worker, "_execute", explode)
+    assert Worker(services).run(once=True, run_id=result.run.id) == 0
+    crashed = services.runs.get(result.run.id)
+    assert crashed.state == WorkflowState.FAILED
+    assert "simulated worker crash" in (crashed.error or "")
+    job = services.jobs.get_by_run(crashed.id)
+    assert job is not None and job.status.value == "FAILED"
+
+    # The crashed job is not claimable again, so a restart cannot double-execute.
+    monkeypatch.undo()
+    assert Worker(services).run(once=True, run_id=crashed.id) == 0
+    assert services.runs.get(crashed.id).state == WorkflowState.FAILED
+    assert services.calls.list_by_run(crashed.id) == []
+
+
 def test_cancel_before_worker_marks_job_and_run_cancelled(services, indexed, task_model):
     task, _ = make_task(services, indexed)
     result = start_and_approve(services, task, task_model, actions=[finish_action()])

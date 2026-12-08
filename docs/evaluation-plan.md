@@ -1,5 +1,23 @@
 # Evaluation plan
 
+## 2026-12-08 — current internal baseline corpus
+
+The frozen internal corpus behind `maya eval run|score` and the R2I seed set is:
+
+| Item | Value |
+|---|---|
+| Path | `src/mayaworkbench/evaluation/gold/eval_tasks_seed.json` |
+| Tasks | 25 |
+| Families | `adversarial`, `bug_fix`, `build_repair`, `eval_gaming`, `paper_to_code` |
+| Corpus hash | `05d5bac8775ee3ba503f9da74bbe969bbe16b61de723901b409d967c452cc8b0` |
+| Verify | `python -c "from mayaworkbench.evaluation.tasks import bundled_seed_corpus, corpus_hash; print(corpus_hash(bundled_seed_corpus()))"` |
+| Status | `SHIPPED_UNVERIFIED`: internal seed corpus; no live model run happened in this environment |
+
+Held-out expert-labelled corpora, automatic supervision measurement and learned
+local retrieval remain `NOT_STARTED` (Phase 7 hosted work). This internal corpus
+is not an external benchmark claim, and a deterministic dry run is not a
+provider-quality result.
+
 The claim under test is narrow and falsifiable: **given a pinned snapshot,
 MayaWorkbench retrieves the code that answers a question, labels what it could
 not analyse, and never presents an unverified citation as evidence.**
